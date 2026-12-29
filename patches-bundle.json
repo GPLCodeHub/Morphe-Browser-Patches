@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-29T00:00:00",
-  "description": "Initial release of Morphe Browser Patches.",
+  "created_at": "2026-12-29T18:10:13",
+  "description": "## 1.0.0 (2026-12-29)\n\n### ✨ New Features\n\n* initial Morphe Browser Patches release ([ecfe6cd](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/ecfe6cda254b2e99550a8cf21b8c97139dbd17cf))",
   "download_url": "https://github.com/GPLCodeHub/Morphe-Browser-Patches/releases/download/v1.0.0/patches-1.0.0.mpp",
   "signature_download_url": "",
   "version": "1.0.0"
