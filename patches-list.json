@@ -1,10 +1,10 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "patches": [
     {
       "name": "Brave Enhanced Video Player",
-      "description": "Experimental version-unpinned patch for Brave Stable, Beta, and Nightly (APK & APKM): merges the floating Player bar and fullscreen controls (speed 0.25x-4x + slider, seek, double-tap ±10s, long-press speed, lock, rotate, fit/crop/stretch, audio mode, PiP, playlist, subtitles, quality, repeat, sleep timer, cast, download) with the native fullscreen brightness & volume swipe overlay.",
+      "description": "Version-unpinned patch for Brave Stable, Beta, and Nightly (APK & APKM): merges the floating Player bar and fullscreen controls (speed 0.25x-4x + slider, seek, double-tap ±10s, long-press speed, lock, rotate, fit/crop/stretch, audio mode, PiP, playlist, subtitles, quality, repeat, sleep timer, cast, download) with the native fullscreen brightness & volume swipe overlay.",
       "default": false,
       "category": null,
       "compatiblePackages": [
@@ -20,7 +20,7 @@
             {
               "version": null,
               "versionCodes": null,
-              "isExperimental": true,
+              "isExperimental": false,
               "minSdk": null,
               "description": null
             }
@@ -38,7 +38,7 @@
             {
               "version": null,
               "versionCodes": null,
-              "isExperimental": true,
+              "isExperimental": false,
               "minSdk": null,
               "description": null
             }
@@ -56,7 +56,7 @@
             {
               "version": null,
               "versionCodes": null,
-              "isExperimental": true,
+              "isExperimental": false,
               "minSdk": null,
               "description": null
             }
@@ -74,7 +74,7 @@
             {
               "version": null,
               "versionCodes": null,
-              "isExperimental": true,
+              "isExperimental": false,
               "minSdk": null,
               "description": null
             }
@@ -92,7 +92,7 @@
             {
               "version": null,
               "versionCodes": null,
-              "isExperimental": true,
+              "isExperimental": false,
               "minSdk": null,
               "description": null
             }
@@ -110,7 +110,7 @@
             {
               "version": null,
               "versionCodes": null,
-              "isExperimental": true,
+              "isExperimental": false,
               "minSdk": null,
               "description": null
             }
