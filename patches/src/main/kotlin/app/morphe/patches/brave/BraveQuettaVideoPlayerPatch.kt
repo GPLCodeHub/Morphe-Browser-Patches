@@ -234,7 +234,7 @@ private val braveQuettaVideoPlayerResourcesPatch: ResourcePatch = resourcePatch(
     description = "Injects brave/video-player.js into Brave's assets/brave_resources.pak.",
     default = false,
 ) {
-    compatibleWith(*braveCompatibilities(stableExperimental = true).toTypedArray())
+    compatibleWith(*braveCompatibilities(stableExperimental = false, betaNightlyExperimental = false).toTypedArray())
     execute {
         val pakFile = get(BRAVE_RESOURCES_PAK_PATH)
         check(pakFile.exists()) { "Missing $BRAVE_RESOURCES_PAK_PATH in target APK" }
@@ -248,7 +248,7 @@ private val braveQuettaVideoPlayerResourcesPatch: ResourcePatch = resourcePatch(
 @Suppress("unused")
 val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
     name = BRAVE_VIDEO_PLAYER_PATCH_NAME,
-    description = "Experimental version-unpinned patch for Brave Stable, Beta, and Nightly " +
+    description = "Version-unpinned patch for Brave Stable, Beta, and Nightly " +
         "(APK & APKM): merges the floating Player bar and fullscreen controls (speed 0.25x-4x " +
         "+ slider, seek, double-tap ±10s, long-press speed, lock, rotate, fit/crop/stretch, " +
         "audio mode, PiP, playlist, subtitles, quality, repeat, sleep timer, cast, download) " +
@@ -257,7 +257,7 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
 ) {
     dependsOn(braveQuettaVideoPlayerResourcesPatch)
     extendWith("extensions/extension.mpe")
-    compatibleWith(*braveCompatibilities(stableExperimental = true).toTypedArray())
+    compatibleWith(*braveCompatibilities(stableExperimental = false, betaNightlyExperimental = false).toTypedArray())
 
     execute {
         val classesByType = mutableMapOf<String, ClassDef>()

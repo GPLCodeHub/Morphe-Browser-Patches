@@ -32,6 +32,7 @@ class BraveCompatibilityTest {
     private fun assertCompleteBraveCompatibility(
         compatibilities: Collection<Compatibility>?,
         stableExperimental: Boolean,
+        betaNightlyExperimental: Boolean = true,
         patchLabel: String,
     ) {
         assertNotNull(compatibilities, "$patchLabel must declare compatibility")
@@ -54,7 +55,7 @@ class BraveCompatibilityTest {
                 entriesForPkg.mapNotNull { it.apkFileType }.toSet(),
                 "$patchLabel must support both APK and APKM for $pkg",
             )
-            val expectedExperimental = if (pkg == "com.brave.browser") stableExperimental else true
+            val expectedExperimental = if (pkg == "com.brave.browser") stableExperimental else betaNightlyExperimental
             for (entry in entriesForPkg) {
                 assertEquals(
                     BRAVE_APP_ICON_COLOR,
@@ -88,24 +89,38 @@ class BraveCompatibilityTest {
             stableExperimental = true,
             patchLabel = "braveCompatibilities(stableExperimental = true)",
         )
+        assertCompleteBraveCompatibility(
+            braveCompatibilities(stableExperimental = false, betaNightlyExperimental = false),
+            stableExperimental = false,
+            betaNightlyExperimental = false,
+            patchLabel = "braveCompatibilities(stableExperimental = false, betaNightlyExperimental = false)",
+        )
     }
 
     @Test
     fun `every public Brave patch and resource dependency declares full APK and APKM compatibility`() {
-        val bravePatches: List<Triple<Patch, Boolean, Boolean>> = listOf(
-            Triple(braveOriginPatch, false, true),
-            Triple(braveAmoledThemePatch, false, true),
-            Triple(braveStartupPerformanceOptimizationPatch, false, true),
-            Triple(braveNtpFourColumnTilesPatch, true, false),
-            Triple(customNtpWallpaperPatch, true, true),
-            Triple(braveQuettaVideoPlayerPatch, true, true),
+        data class Spec(
+            val patch: Patch,
+            val stableExperimental: Boolean,
+            val betaNightlyExperimental: Boolean,
+            val hasResourceDependency: Boolean,
         )
 
-        for ((patch, stableExperimental, hasResourceDependency) in bravePatches) {
+        val bravePatches = listOf(
+            Spec(braveOriginPatch, false, true, true),
+            Spec(braveAmoledThemePatch, false, true, true),
+            Spec(braveStartupPerformanceOptimizationPatch, false, true, true),
+            Spec(braveNtpFourColumnTilesPatch, true, true, false),
+            Spec(customNtpWallpaperPatch, true, true, true),
+            Spec(braveQuettaVideoPlayerPatch, false, false, true),
+        )
+
+        for ((patch, stableExperimental, betaNightlyExperimental, hasResourceDependency) in bravePatches) {
             val patchName = patch.name ?: patch.toString()
             assertCompleteBraveCompatibility(
                 patch.compatibility,
                 stableExperimental = stableExperimental,
+                betaNightlyExperimental = betaNightlyExperimental,
                 patchLabel = patchName,
             )
             if (hasResourceDependency) {
@@ -117,6 +132,7 @@ class BraveCompatibilityTest {
                     assertCompleteBraveCompatibility(
                         dependency.compatibility,
                         stableExperimental = stableExperimental,
+                        betaNightlyExperimental = betaNightlyExperimental,
                         patchLabel = "$patchName -> ${dependency.name ?: dependency}",
                     )
                 }

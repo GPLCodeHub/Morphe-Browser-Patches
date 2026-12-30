@@ -6,7 +6,10 @@ import app.morphe.patcher.patch.Compatibility
 
 internal const val BRAVE_APP_ICON_COLOR = 0xFF4500
 
-internal fun braveCompatibilities(stableExperimental: Boolean = false): List<Compatibility> = listOf(
+internal fun braveCompatibilities(
+    stableExperimental: Boolean = false,
+    betaNightlyExperimental: Boolean = true,
+): List<Compatibility> = listOf(
     Compatibility(
         name = "Brave Browser",
         packageName = "com.brave.browser",
@@ -26,27 +29,27 @@ internal fun braveCompatibilities(stableExperimental: Boolean = false): List<Com
         packageName = "com.brave.browser_beta",
         apkFileType = ApkFileType.APK,
         appIconColor = BRAVE_APP_ICON_COLOR,
-        targets = listOf(AppTarget(version = null, isExperimental = true)),
+        targets = listOf(AppTarget(version = null, isExperimental = betaNightlyExperimental)),
     ),
     Compatibility(
         name = "Brave Beta APKM",
         packageName = "com.brave.browser_beta",
         apkFileType = ApkFileType.APKM,
         appIconColor = BRAVE_APP_ICON_COLOR,
-        targets = listOf(AppTarget(version = null, isExperimental = true)),
+        targets = listOf(AppTarget(version = null, isExperimental = betaNightlyExperimental)),
     ),
     Compatibility(
         name = "Brave Nightly",
         packageName = "com.brave.browser_nightly",
         apkFileType = ApkFileType.APK,
         appIconColor = BRAVE_APP_ICON_COLOR,
-        targets = listOf(AppTarget(version = null, isExperimental = true)),
+        targets = listOf(AppTarget(version = null, isExperimental = betaNightlyExperimental)),
     ),
     Compatibility(
         name = "Brave Nightly APKM",
         packageName = "com.brave.browser_nightly",
         apkFileType = ApkFileType.APKM,
         appIconColor = BRAVE_APP_ICON_COLOR,
-        targets = listOf(AppTarget(version = null, isExperimental = true)),
+        targets = listOf(AppTarget(version = null, isExperimental = betaNightlyExperimental)),
     ),
 )
