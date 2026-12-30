@@ -54,9 +54,9 @@ class BraveQuettaVideoPlayerPatchTest {
     }
 
     @Test
-    fun `patch metadata stays default off with resource dependency and version-unpinned across all Brave channels`() {
+    fun `patch metadata is default on with resource dependency and version-unpinned across all Brave channels`() {
         assertEquals(BRAVE_VIDEO_PLAYER_PATCH_NAME, braveQuettaVideoPlayerPatch.name)
-        assertFalse(braveQuettaVideoPlayerPatch.default)
+        assertTrue(braveQuettaVideoPlayerPatch.default)
         assertTrue(braveQuettaVideoPlayerPatch.dependencies.isNotEmpty())
         val packages = braveQuettaVideoPlayerPatch.compatibility.orEmpty().mapNotNull { it.packageName }.toSet()
         assertEquals(

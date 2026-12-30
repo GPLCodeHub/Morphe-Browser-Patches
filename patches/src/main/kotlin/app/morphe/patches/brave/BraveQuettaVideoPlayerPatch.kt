@@ -232,7 +232,7 @@ private fun loadVideoPlayerScript(): String {
 private val braveQuettaVideoPlayerResourcesPatch: ResourcePatch = resourcePatch(
     name = "$BRAVE_VIDEO_PLAYER_PATCH_NAME resources",
     description = "Injects brave/video-player.js into Brave's assets/brave_resources.pak.",
-    default = false,
+    default = true,
 ) {
     compatibleWith(*braveCompatibilities(stableExperimental = false, betaNightlyExperimental = false).toTypedArray())
     execute {
@@ -253,7 +253,7 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
         "+ slider, seek, double-tap ±10s, long-press speed, lock, rotate, fit/crop/stretch, " +
         "audio mode, PiP, playlist, subtitles, quality, repeat, sleep timer, cast, download) " +
         "with the native fullscreen brightness & volume swipe overlay.",
-    default = false,
+    default = true,
 ) {
     dependsOn(braveQuettaVideoPlayerResourcesPatch)
     extendWith("extensions/extension.mpe")
