@@ -1,3 +1,9 @@
+## [1.0.2](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.0.1...v1.0.2) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* **brave:** enable Brave Enhanced Video Player by default to remove Expert badge ([f4b4107](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/f4b41070c311472908b2337713a8bdb77bc44429))
+
 ## [1.0.1](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.0.0...v1.0.1) (2026-12-30)
 
 ### 🐛 Bug Fixes
