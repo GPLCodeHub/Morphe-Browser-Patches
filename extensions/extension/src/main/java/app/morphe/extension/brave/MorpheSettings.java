@@ -37,10 +37,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -49,16 +45,20 @@ import java.util.List;
  * (above Features) and presents a Material 3 Expressive fullscreen dialog matching Brave's
  * light, dark, and AMOLED themes.
  *
- * <p>Uses reflection for AndroidX Preference APIs and pure Android framework views for the dialog
- * so it needs zero extra Gradle dependencies, zero compiled resource IDs, and zero manifest edits.
+ * <p>Uses pure Android framework {@link View} injection inside {@code BraveSettingsActivity}
+ * so it needs zero {@code androidx.preference} reflection, zero extra Gradle dependencies,
+ * zero compiled resource IDs, and zero manifest edits.
  */
 public final class MorpheSettings {
 
     private static final String TAG = "MorpheSettings";
-    private static final String KEY_SECTION = "morphe_patches_section";
-    private static final String KEY_ENTRY = "morphe_patches_entry";
+    private static final String CONTAINER_TAG = "morphe_settings_entry_container";
+    private static final int PADDING_TAG_ID = 0x5F4D5031; // stable unique tag id (top byte >= 0x02)
     private static final String ORIGIN_PREFS_CLASS =
             "org.chromium.chrome.browser.settings.BraveOriginPreferences";
+
+    private static final java.util.WeakHashMap<Activity, android.view.ViewTreeObserver.OnGlobalLayoutListener>
+            sLayoutListeners = new java.util.WeakHashMap<>();
 
     private static final int ICON_MORPHE = 0;
     private static final int ICON_VIDEO = 1;
@@ -81,97 +81,344 @@ public final class MorpheSettings {
 
     private MorpheSettings() {}
 
-    /** Hook invoked from {@code BraveMainPreferencesBase.onResume()V}. */
-    public static void attachToSettings(Object fragment) {
-        if (fragment == null) return;
+    /**
+     * Hook invoked from {@code BraveSettingsActivity.onResume()V}.
+     *
+     * <p>Injects a native-styled "Morphe Patches" section directly into Brave's Android
+     * {@link View} hierarchy using zero {@code androidx.preference} or {@code androidx.recyclerview}
+     * reflection so it works even under aggressive R8 minification in Brave Nightly.
+     */
+    public static void attachToActivity(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         try {
-            Context context = (Context) invokeNoArg(fragment, "getContext");
-            Activity activity = (Activity) invokeNoArg(fragment, "getActivity");
-            Object screen = invokeNoArg(fragment, "getPreferenceScreen");
-            if (context == null || screen == null) return;
+            MorphePrefs.init(activity);
+            final View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+            if (decor == null) return;
 
-            MorphePrefs.init(context);
-            // Guard against attaching on unrelated sub-settings fragments if R8 merged onResume into a base class.
-            boolean isMainSettings = findPreference(fragment, "features_section") != null
-                    || findPreference(fragment, "brave_shields_and_privacy") != null
-                    || findPreference(fragment, "general_section") != null
-                    || fragment.getClass().getName().endsWith(".MainSettings");
-            if (!isMainSettings) return;
-            Palette palette = Palette.from(context);
+            decor.post(() -> updateCardInActivity(activity));
 
-            Object existingEntry = findPreference(fragment, KEY_ENTRY);
-            int installedCount = MorphePrefs.countInstalledPatches(context);
-            String summaryText = buildEntrySummary(installedCount);
+            if (!sLayoutListeners.containsKey(activity)) {
+                final boolean[] pending = new boolean[]{false};
+                android.view.ViewTreeObserver.OnGlobalLayoutListener listener = () -> {
+                    if (pending[0] || activity.isFinishing() || activity.isDestroyed()) return;
+                    pending[0] = true;
+                    decor.post(() -> {
+                        pending[0] = false;
+                        updateCardInActivity(activity);
+                    });
+                };
+                decor.getViewTreeObserver().addOnGlobalLayoutListener(listener);
+                sLayoutListeners.put(activity, listener);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "attachToActivity failed", t);
+        }
+    }
 
-            if (existingEntry != null) {
-                invokeSingleArg(existingEntry, "setSummary", CharSequence.class, summaryText);
-                invokeSingleArg(existingEntry, "setOrder", int.class, -1);
-                Object existingSection = findPreference(fragment, KEY_SECTION);
-                if (existingSection != null) {
-                    invokeSingleArg(existingSection, "setOrder", int.class, -2);
+    /** Hook invoked from {@code BraveSettingsActivity.onPause()V} to avoid leaking listeners. */
+    public static void detachFromActivity(Activity activity) {
+        if (activity == null) return;
+        try {
+            android.view.ViewTreeObserver.OnGlobalLayoutListener listener = sLayoutListeners.remove(activity);
+            if (listener != null && activity.getWindow() != null) {
+                View decor = activity.getWindow().getDecorView();
+                if (decor != null && decor.getViewTreeObserver().isAlive()) {
+                    decor.getViewTreeObserver().removeOnGlobalLayoutListener(listener);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void updateCardInActivity(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        try {
+            View content = activity.findViewById(android.R.id.content);
+            if (!(content instanceof ViewGroup)) return;
+            ViewGroup contentGroup = (ViewGroup) content;
+
+            boolean isMain = isMainSettingsScreen(activity, contentGroup);
+            View existing = contentGroup.findViewWithTag(CONTAINER_TAG);
+            if (!isMain) {
+                if (existing != null) {
+                    removeInjectedCard(existing);
                 }
                 return;
             }
 
-            ClassLoader cl = fragment.getClass().getClassLoader();
-            Class<?> categoryClass = Class.forName("androidx.preference.PreferenceCategory", false, cl);
-            Class<?> prefClass = Class.forName("androidx.preference.Preference", false, cl);
-            Class<?> clickListenerClass = Class.forName(
-                    "androidx.preference.Preference$OnPreferenceClickListener", false, cl);
+            View listView = findSettingsListView(activity, contentGroup);
+            if (listView == null || !(listView.getParent() instanceof ViewGroup)) {
+                return;
+            }
+            ViewGroup listParent = (ViewGroup) listView.getParent();
 
-            Object category = newInstanceWithContext(categoryClass, context);
-            invokeSingleArg(category, "setKey", String.class, KEY_SECTION);
-            invokeSingleArg(category, "setTitle", CharSequence.class, "Morphe Patches");
-            invokeSingleArg(category, "setOrder", int.class, -2);
-            invokeSingleArg(category, "setIconSpaceReserved", boolean.class, false);
+            if (existing != null && existing.getParent() == listParent) {
+                updateEntrySummary(existing, activity);
+                ensureTopPaddingForOverlay(listParent, listView, existing);
+                return;
+            }
+            if (existing != null) {
+                removeInjectedCard(existing);
+            }
 
-            Object entry = newInstanceWithContext(prefClass, context);
-            invokeSingleArg(entry, "setKey", String.class, KEY_ENTRY);
-            invokeSingleArg(entry, "setTitle", CharSequence.class, "Morphe Patches");
-            invokeSingleArg(entry, "setSummary", CharSequence.class, summaryText);
-            invokeSingleArg(entry, "setOrder", int.class, -1);
+            final View cardContainer = buildSettingsEntrySection(activity, () -> {
+                View cur = contentGroup.findViewWithTag(CONTAINER_TAG);
+                if (cur != null) updateEntrySummary(cur, activity);
+            });
+            cardContainer.setTag(CONTAINER_TAG);
 
-            Drawable icon = createIconDrawable(context, ICON_MORPHE, palette.accent, 24);
-            invokeSingleArg(entry, "setIcon", Drawable.class, icon);
-
-            final Activity targetActivity = activity;
-            InvocationHandler handler = (proxy, method, args) -> {
-                if ("onPreferenceClick".equals(method.getName())) {
-                    Activity host = targetActivity;
-                    if (host == null || host.isFinishing() || host.isDestroyed()) {
-                        try {
-                            host = (Activity) invokeNoArg(fragment, "getActivity");
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    if (host != null && !host.isFinishing() && !host.isDestroyed()) {
-                        openSettingsDialog(host, () -> {
-                            try {
-                                int count = MorphePrefs.countInstalledPatches(context);
-                                invokeSingleArg(entry, "setSummary", CharSequence.class, buildEntrySummary(count));
-                            } catch (Throwable ignored) {
-                            }
-                        });
-                    }
-                    return Boolean.TRUE;
-                }
-                if ("toString".equals(method.getName())) return "MorphePatchesClickListener";
-                if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
-                if ("equals".equals(method.getName())) return proxy == (args != null && args.length > 0 ? args[0] : null);
-                return null;
-            };
-            Object listenerProxy = Proxy.newProxyInstance(
-                    cl, new Class<?>[]{clickListenerClass}, handler);
-            Method setListener = prefClass.getMethod("setOnPreferenceClickListener", clickListenerClass);
-            setListener.invoke(entry, listenerProxy);
-
-            Method addPref = findMethod(screen.getClass(), "addPreference", 1);
-            if (addPref != null) {
-                addPref.invoke(screen, category);
-                addPref.invoke(screen, entry);
+            float density = activity.getResources().getDisplayMetrics().density;
+            if (listParent instanceof LinearLayout
+                    && ((LinearLayout) listParent).getOrientation() == LinearLayout.VERTICAL) {
+                int listIdx = listParent.indexOfChild(listView);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.leftMargin = dp(density, 16);
+                lp.rightMargin = dp(density, 16);
+                lp.topMargin = dp(density, 6);
+                lp.bottomMargin = dp(density, 4);
+                listParent.addView(cardContainer, Math.max(0, listIdx), lp);
+            } else {
+                // FrameLayout / CoordinatorLayout / RelativeLayout overlay with matching list paddingTop.
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.gravity = Gravity.TOP;
+                lp.leftMargin = dp(density, 16);
+                lp.rightMargin = dp(density, 16);
+                lp.topMargin = dp(density, 6);
+                listParent.addView(cardContainer, lp);
+                cardContainer.bringToFront();
+                cardContainer.post(() -> ensureTopPaddingForOverlay(listParent, listView, cardContainer));
             }
         } catch (Throwable t) {
-            Log.w(TAG, "attachToSettings failed", t);
+            Log.w(TAG, "updateCardInActivity failed", t);
+        }
+    }
+
+    private static void ensureTopPaddingForOverlay(ViewGroup listParent, View listView, View card) {
+        if (listParent instanceof LinearLayout
+                && ((LinearLayout) listParent).getOrientation() == LinearLayout.VERTICAL) {
+            return;
+        }
+        int measured = card.getHeight();
+        if (measured <= 0) {
+            card.measure(
+                    View.MeasureSpec.makeMeasureSpec(
+                            Math.max(1, listParent.getWidth()), View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            measured = card.getMeasuredHeight();
+        }
+        if (measured <= 0) return;
+
+        Object saved = listView.getTag(PADDING_TAG_ID);
+        int origTop = saved instanceof Integer ? (Integer) saved : listView.getPaddingTop();
+        if (!(saved instanceof Integer)) {
+            listView.setTag(PADDING_TAG_ID, origTop);
+        }
+        float density = listView.getResources().getDisplayMetrics().density;
+        int desiredTop = origTop + measured + dp(density, 10);
+        if (listView.getPaddingTop() != desiredTop) {
+            listView.setPadding(
+                    listView.getPaddingLeft(),
+                    desiredTop,
+                    listView.getPaddingRight(),
+                    listView.getPaddingBottom());
+        }
+        if (listView instanceof ViewGroup) {
+            ((ViewGroup) listView).setClipToPadding(false);
+        }
+    }
+
+    private static void removeInjectedCard(View existing) {
+        if (!(existing.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) existing.getParent();
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            Object saved = child.getTag(PADDING_TAG_ID);
+            if (saved instanceof Integer) {
+                child.setPadding(
+                        child.getPaddingLeft(),
+                        (Integer) saved,
+                        child.getPaddingRight(),
+                        child.getPaddingBottom());
+                child.setTag(PADDING_TAG_ID, null);
+            }
+        }
+        parent.removeView(existing);
+    }
+
+    private static boolean isMainSettingsScreen(Activity activity, View root) {
+        try {
+            Intent intent = activity.getIntent();
+            if (intent != null) {
+                String frag = intent.getStringExtra("show_fragment");
+                if (frag != null && !frag.isEmpty() && !frag.endsWith(".MainSettings")) {
+                    return false;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // Check visible main-settings markers (works in English and avoids sub-screens).
+        if (containsAnyText(root, new String[]{
+                "Brave Shields & privacy",
+                "Search settings",
+                "Brave News",
+                "Brave Wallet",
+        })) {
+            return true;
+        }
+        // Fallback for non-English locales: if there is no show_fragment extra and recycler_view exists.
+        try {
+            Intent intent = activity.getIntent();
+            String frag = intent != null ? intent.getStringExtra("show_fragment") : null;
+            if ((frag == null || frag.isEmpty()) && findSettingsListView(activity, root) != null) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static boolean containsAnyText(View v, String[] needles) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return false;
+        if (CONTAINER_TAG.equals(v.getTag())) return false;
+        if (v instanceof TextView) {
+            CharSequence cs = ((TextView) v).getText();
+            if (cs != null) {
+                String t = cs.toString().trim();
+                for (String needle : needles) {
+                    if (t.equalsIgnoreCase(needle)) return true;
+                }
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                if (containsAnyText(vg.getChildAt(i), needles)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static View findSettingsListView(Activity activity, View root) {
+        // 1. Standard Chromium resource id name "recycler_view".
+        try {
+            int resId = activity.getResources().getIdentifier(
+                    "recycler_view", "id", activity.getPackageName());
+            if (resId != 0) {
+                View found = root.findViewById(resId);
+                if (found != null && found.getParent() instanceof ViewGroup) {
+                    return found;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 2. Fallback: find any View whose resource entry name is "recycler_view" or class contains RecyclerView.
+        return findListViewFallback(root);
+    }
+
+    private static View findListViewFallback(View v) {
+        if (v == null || CONTAINER_TAG.equals(v.getTag())) return null;
+        String clsName = v.getClass().getName();
+        if (clsName.contains("RecyclerView") || clsName.contains("ListView")) {
+            return v;
+        }
+        if (v.getId() != View.NO_ID) {
+            try {
+                String entry = v.getResources().getResourceEntryName(v.getId());
+                if ("recycler_view".equals(entry) || "list".equals(entry)) {
+                    return v;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View found = findListViewFallback(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+            if (vg.canScrollVertically(1) || vg.canScrollVertically(-1)) {
+                return vg;
+            }
+        }
+        return null;
+    }
+
+    private static View buildSettingsEntrySection(Activity activity, Runnable onAfterClose) {
+        Palette p = Palette.from(activity);
+        float density = activity.getResources().getDisplayMetrics().density;
+
+        LinearLayout wrapper = new LinearLayout(activity);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+
+        TextView header = new TextView(activity);
+        header.setText("Morphe Patches");
+        header.setTextColor(p.sectionHeader);
+        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        header.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hLp.leftMargin = dp(density, 12);
+        hLp.bottomMargin = dp(density, 6);
+        wrapper.addView(header, hLp);
+
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setMinimumHeight(dp(density, 60));
+        card.setPadding(dp(density, 16), dp(density, 12), dp(density, 16), dp(density, 12));
+        card.setBackground(rippledRect(p.cardBg, p.ripple, dp(density, 22)));
+        card.setClickable(true);
+        card.setFocusable(true);
+
+        ImageView iconView = new ImageView(activity);
+        iconView.setImageDrawable(createIconDrawable(activity, ICON_MORPHE, p.accent, 24));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                dp(density, 24), dp(density, 24));
+        iconLp.rightMargin = dp(density, 16);
+        card.addView(iconView, iconLp);
+
+        LinearLayout textCol = new LinearLayout(activity);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = new TextView(activity);
+        titleView.setText("Morphe Patches");
+        titleView.setTextColor(p.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleView.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        textCol.addView(titleView);
+
+        TextView subView = new TextView(activity);
+        subView.setTag("morphe_entry_summary");
+        subView.setText(buildEntrySummary(MorphePrefs.countInstalledPatches(activity)));
+        subView.setTextColor(p.textSecondary);
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(density, 1);
+        textCol.addView(subView, sLp);
+
+        card.addView(textCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ImageView chevron = new ImageView(activity);
+        chevron.setImageDrawable(createIconDrawable(activity, ICON_CHEVRON, p.textSecondary, 20));
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                dp(density, 20), dp(density, 20));
+        cLp.leftMargin = dp(density, 8);
+        card.addView(chevron, cLp);
+
+        card.setOnClickListener(v -> openSettingsDialog(activity, onAfterClose));
+        wrapper.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return wrapper;
+    }
+
+    private static void updateEntrySummary(View container, Context context) {
+        View sub = container.findViewWithTag("morphe_entry_summary");
+        if (sub instanceof TextView) {
+            ((TextView) sub).setText(buildEntrySummary(MorphePrefs.countInstalledPatches(context)));
         }
     }
 
@@ -763,41 +1010,6 @@ public final class MorpheSettings {
         } catch (Throwable t) {
             Log.w(TAG, "restartBrave failed", t);
         }
-    }
-
-    // --- Reflection helpers ---
-    private static Object findPreference(Object fragment, String key) {
-        try {
-            Method m = fragment.getClass().getMethod("findPreference", CharSequence.class);
-            return m.invoke(fragment, key);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Object newInstanceWithContext(Class<?> cls, Context ctx) throws Exception {
-        Constructor<?> ctor = cls.getConstructor(Context.class);
-        return ctor.newInstance(ctx);
-    }
-
-    private static Object invokeNoArg(Object target, String name) throws Exception {
-        Method m = target.getClass().getMethod(name);
-        return m.invoke(target);
-    }
-
-    private static void invokeSingleArg(Object target, String name, Class<?> paramType, Object arg)
-            throws Exception {
-        Method m = target.getClass().getMethod(name, paramType);
-        m.invoke(target, arg);
-    }
-
-    private static Method findMethod(Class<?> cls, String name, int paramCount) {
-        for (Method m : cls.getMethods()) {
-            if (m.getName().equals(name) && m.getParameterTypes().length == paramCount) {
-                return m;
-            }
-        }
-        return null;
     }
 
     // --- Drawing & Theme Helpers ---

@@ -15,8 +15,8 @@ internal const val MORPHE_SETTINGS_CLASS = "Lapp/morphe/extension/brave/MorpheSe
 internal const val MORPHE_PREFS_CLASS = "Lapp/morphe/extension/brave/MorphePrefs;"
 internal const val BRAVE_MAIN_PREFS_CLASS =
     "Lorg/chromium/chrome/browser/settings/BraveMainPreferencesBase;"
-internal const val BRAVE_MAIN_SETTINGS_CLASS =
-    "Lorg/chromium/chrome/browser/settings/MainSettings;"
+internal const val BRAVE_SETTINGS_ACTIVITY_CLASS =
+    "Lorg/chromium/chrome/browser/settings/BraveSettingsActivity;"
 internal const val MORPHE_MARKERS_ASSET_DIR = "assets/morphe_patches"
 
 /** Writes an empty marker file under `assets/morphe_patches/<patchId>` with zero cross-patch conflict. */
@@ -54,7 +54,13 @@ val braveMorpheSettingsPatch: BytecodePatch = bytecodePatch(
         val classesByType = mutableMapOf<String, com.android.tools.smali.dexlib2.iface.ClassDef>()
         classDefForEach { classesByType[it.type] = it }
 
-        fun findOnResumeInHierarchy(startType: String): com.android.tools.smali.dexlib2.iface.ClassDef? {
+        val activityType = if (BRAVE_SETTINGS_ACTIVITY_CLASS in classesByType) {
+            BRAVE_SETTINGS_ACTIVITY_CLASS
+        } else {
+            error("Unable to locate $BRAVE_SETTINGS_ACTIVITY_CLASS in target Brave APK")
+        }
+
+        fun findLifecycleOwner(startType: String, methodName: String): com.android.tools.smali.dexlib2.iface.ClassDef? {
             val visited = mutableSetOf<String>()
             var cursor: String? = startType
             while (cursor != null &&
@@ -64,7 +70,7 @@ val braveMorpheSettingsPatch: BytecodePatch = bytecodePatch(
             ) {
                 val cls = classesByType[cursor] ?: break
                 val match = cls.methods.firstOrNull {
-                    it.name == "onResume" &&
+                    it.name == methodName &&
                         it.parameterTypes.isEmpty() &&
                         it.returnType == "V" &&
                         it.implementation != null &&
@@ -76,78 +82,63 @@ val braveMorpheSettingsPatch: BytecodePatch = bytecodePatch(
             return null
         }
 
-        fun hookExistingOnResume(owner: com.android.tools.smali.dexlib2.iface.ClassDef): String {
-            val onResume = mutableClassDefBy(owner).methods.first {
-                it.name == "onResume" && it.parameterTypes.isEmpty() && it.returnType == "V"
-            }
-            val instructions = onResume.implementation!!.instructions.toList()
-            val superIdx = instructions.indexOfFirst { insn ->
-                (insn.opcode == Opcode.INVOKE_SUPER || insn.opcode == Opcode.INVOKE_SUPER_RANGE) &&
-                    ((insn as? ReferenceInstruction)?.reference as? MethodReference)?.name == "onResume"
-            }
-            val insertAt = if (superIdx >= 0) superIdx + 1 else 0
-            onResume.addInstructions(
-                insertAt,
-                "invoke-static/range {p0 .. p0}, $MORPHE_SETTINGS_CLASS->attachToSettings(Ljava/lang/Object;)V",
-            )
-            return "${owner.type}->onResume()V@$insertAt"
-        }
-
-        // Strategy 1: Prefer concrete MainSettings subclass hierarchy, then BraveMainPreferencesBase.
-        val startCandidates = listOf(BRAVE_MAIN_SETTINGS_CLASS, BRAVE_MAIN_PREFS_CLASS)
-            .filter { it in classesByType }
-        val existingOwner = startCandidates.firstNotNullOfOrNull(::findOnResumeInHierarchy)
-        if (existingOwner != null) {
-            val info = hookExistingOnResume(existingOwner)
-            println("[Morphe Settings] Hooked existing $info")
-            return@execute
-        }
-
-        // Strategy 2: R8 may have moved onResume()V into a direct subclass of BraveMainPreferencesBase.
-        val subclassOwners = classesByType.values.filter { cls ->
-            cls.superclass == BRAVE_MAIN_PREFS_CLASS &&
-                cls.methods.any {
-                    it.name == "onResume" &&
-                        it.parameterTypes.isEmpty() &&
-                        it.returnType == "V" &&
-                        it.implementation != null &&
-                        !com.android.tools.smali.dexlib2.AccessFlags.ABSTRACT.isSet(it.accessFlags)
+        fun hookLifecycle(methodName: String, helperMethod: String, afterSuper: Boolean): String {
+            val existingOwner = findLifecycleOwner(activityType, methodName)
+            if (existingOwner != null) {
+                val method = mutableClassDefBy(existingOwner).methods.first {
+                    it.name == methodName && it.parameterTypes.isEmpty() && it.returnType == "V"
                 }
-        }
-        if (subclassOwners.isNotEmpty()) {
-            val infos = subclassOwners.map(::hookExistingOnResume)
-            println("[Morphe Settings] Hooked subclass ${infos.joinToString(", ")}")
-            return@execute
+                val insertAt = if (afterSuper) {
+                    val superIdx = method.implementation!!.instructions.toList().indexOfFirst { insn ->
+                        (insn.opcode == Opcode.INVOKE_SUPER || insn.opcode == Opcode.INVOKE_SUPER_RANGE) &&
+                            ((insn as? ReferenceInstruction)?.reference as? MethodReference)?.name == methodName
+                    }
+                    if (superIdx >= 0) superIdx + 1 else 0
+                } else {
+                    0
+                }
+                method.addInstructions(
+                    insertAt,
+                    "invoke-static/range {p0 .. p0}, $MORPHE_SETTINGS_CLASS->$helperMethod(Landroid/app/Activity;)V",
+                )
+                return "hooked:${existingOwner.type}->$methodName()V@$insertAt"
+            }
+
+            val targetClass = mutableClassDefBy(activityType)
+            val superType = targetClass.superclass
+                ?: error("Target settings activity $activityType has no superclass")
+            val newMethod = app.morphe.patcher.util.proxy.mutableTypes.MutableMethod(
+                com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
+                    activityType,
+                    methodName,
+                    emptyList(),
+                    "V",
+                    com.android.tools.smali.dexlib2.AccessFlags.PUBLIC.value,
+                    emptySet(),
+                    emptySet(),
+                    com.android.tools.smali.dexlib2.builder.MutableMethodImplementation(1),
+                ),
+            )
+            val body = if (afterSuper) {
+                """
+                    invoke-super/range {p0 .. p0}, $superType->$methodName()V
+                    invoke-static/range {p0 .. p0}, $MORPHE_SETTINGS_CLASS->$helperMethod(Landroid/app/Activity;)V
+                    return-void
+                """.trimIndent()
+            } else {
+                """
+                    invoke-static/range {p0 .. p0}, $MORPHE_SETTINGS_CLASS->$helperMethod(Landroid/app/Activity;)V
+                    invoke-super/range {p0 .. p0}, $superType->$methodName()V
+                    return-void
+                """.trimIndent()
+            }
+            newMethod.addInstructions(0, body)
+            targetClass.methods.add(newMethod)
+            return "synthesized:$activityType->$methodName()V"
         }
 
-        // Strategy 3: Neither MainSettings nor BraveMainPreferencesBase overrides onResume()V;
-        // synthesize a lightweight override calling super.onResume() + MorpheSettings.attachToSettings(this).
-        val targetType = startCandidates.firstOrNull()
-            ?: error("Unable to locate MainSettings or BraveMainPreferencesBase in target Brave APK")
-        val targetClass = mutableClassDefBy(targetType)
-        val superType = targetClass.superclass
-            ?: error("Target settings class $targetType has no superclass")
-        val newMethod = app.morphe.patcher.util.proxy.mutableTypes.MutableMethod(
-            com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
-                targetType,
-                "onResume",
-                emptyList(),
-                "V",
-                com.android.tools.smali.dexlib2.AccessFlags.PUBLIC.value,
-                emptySet(),
-                emptySet(),
-                com.android.tools.smali.dexlib2.builder.MutableMethodImplementation(1),
-            ),
-        )
-        newMethod.addInstructions(
-            0,
-            """
-                invoke-super/range {p0 .. p0}, $superType->onResume()V
-                invoke-static/range {p0 .. p0}, $MORPHE_SETTINGS_CLASS->attachToSettings(Ljava/lang/Object;)V
-                return-void
-            """.trimIndent(),
-        )
-        targetClass.methods.add(newMethod)
-        println("[Morphe Settings] Synthesized $targetType->onResume()V (super=$superType)")
+        val resumeInfo = hookLifecycle("onResume", "attachToActivity", afterSuper = true)
+        val pauseInfo = hookLifecycle("onPause", "detachFromActivity", afterSuper = false)
+        println("[Morphe Settings] $resumeInfo, $pauseInfo")
     }
 }

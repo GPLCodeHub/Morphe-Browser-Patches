@@ -138,6 +138,7 @@ public final class VideoGestures {
             MorphePrefs.init(activity);
             registerCallbacksOnce(activity.getApplication());
             sCurrentActivity = new WeakReference<>(activity);
+            MAIN.post(() -> pushConfigToActiveTab(activity));
             if (hasAnyFullscreen() && MorphePrefs.isVideoGesturesEnabled(activity)) {
                 MAIN.post(() -> attachOverlayIfNeeded(activity));
             } else if (!MorphePrefs.isVideoGesturesEnabled(activity)) {
