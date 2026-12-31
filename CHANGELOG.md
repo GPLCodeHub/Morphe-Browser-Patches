@@ -1,3 +1,9 @@
+## [1.1.0-dev.1](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.0.2...v1.1.0-dev.1) (2026-12-31)
+
+### ✨ New Features
+
+* **brave:** add Brave Extensions toolbar button patch and pin first ([67b7bc2](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/67b7bc2f2825b35216680c981bfb5453d8128749))
+
 ## [1.0.2](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.0.1...v1.0.2) (2026-12-30)
 
 ### 🐛 Bug Fixes

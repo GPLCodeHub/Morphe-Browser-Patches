@@ -1,7 +1,88 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.0.2",
+  "version": "1.1.0-dev.1",
   "patches": [
+    {
+      "name": "Brave Extensions toolbar button",
+      "description": "Auto-enables brave-android-extensions and shows the tablet puzzle icon next to the phone's tab switcher. Nightly 1.103.15+ / Beta 1.103.51+.",
+      "default": false,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "com.brave.browser_nightly",
+          "name": "Brave Nightly",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FF4500",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": null,
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": "Minimum version: 1.103.15+ (extensions flag added in 1.102.25)"
+            }
+          ]
+        },
+        {
+          "packageName": "com.brave.browser_nightly",
+          "name": "Brave Nightly APKM",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": "#FF4500",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": null,
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": "Minimum version: 1.103.15+ (extensions flag added in 1.102.25)"
+            }
+          ]
+        },
+        {
+          "packageName": "com.brave.browser_beta",
+          "name": "Brave Beta",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FF4500",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": null,
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": "Minimum version: 1.103.51+ (extensions flag added in 1.102.61)"
+            }
+          ]
+        },
+        {
+          "packageName": "com.brave.browser_beta",
+          "name": "Brave Beta APKM",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": "#FF4500",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": null,
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": "Minimum version: 1.103.51+ (extensions flag added in 1.102.61)"
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
     {
       "name": "Brave Enhanced Video Player",
       "description": "Version-unpinned patch for Brave Stable, Beta, and Nightly (APK & APKM): merges the floating Player bar and fullscreen controls (speed 0.25x-4x + slider, seek, double-tap ±10s, long-press speed, lock, rotate, fit/crop/stretch, audio mode, PiP, playlist, subtitles, quality, repeat, sleep timer, cast, download) with the native fullscreen brightness & volume swipe overlay.",
