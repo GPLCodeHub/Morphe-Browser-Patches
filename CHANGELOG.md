@@ -1,3 +1,10 @@
+## [1.1.0-dev.7](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.6...v1.1.0-dev.7) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **brave:** keep Morphe card visible at scroll top and globally discover evaluateJavaScript ([7f59737](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/7f59737d7df21d8ec0e93ba105513f6fb4c90b79))
+* **brave:** remove duplicate wcRegistered declaration ([97cab55](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/97cab5505b1934df013c76c314fee96fc58a3916))
+
 ## [1.1.0-dev.6](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.5...v1.1.0-dev.6) (2026-12-31)
 
 ### 🐛 Bug Fixes

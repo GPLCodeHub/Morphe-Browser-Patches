@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-31T16:38:31",
-  "description": "## [1.1.0-dev.6](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.5...v1.1.0-dev.6) (2026-12-31)\n\n### 🐛 Bug Fixes\n\n* **brave:** scroll Morphe Patches card with list and harden R8-proof jsBridge discovery ([3439c45](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/3439c456e40280b8f013509858f0565d0df54786))",
-  "download_url": "https://github.com/GPLCodeHub/Morphe-Browser-Patches/releases/download/v1.1.0-dev.6/patches-1.1.0-dev.6.mpp",
+  "created_at": "2026-12-31T17:33:01",
+  "description": "## [1.1.0-dev.7](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.6...v1.1.0-dev.7) (2026-12-31)\n\n### 🐛 Bug Fixes\n\n* **brave:** keep Morphe card visible at scroll top and globally discover evaluateJavaScript ([7f59737](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/7f59737d7df21d8ec0e93ba105513f6fb4c90b79))\n* **brave:** remove duplicate wcRegistered declaration ([97cab55](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/97cab5505b1934df013c76c314fee96fc58a3916))",
+  "download_url": "https://github.com/GPLCodeHub/Morphe-Browser-Patches/releases/download/v1.1.0-dev.7/patches-1.1.0-dev.7.mpp",
   "signature_download_url": "",
-  "version": "1.1.0-dev.6"
+  "version": "1.1.0-dev.7"
 }
