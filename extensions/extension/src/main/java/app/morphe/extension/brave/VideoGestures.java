@@ -48,6 +48,7 @@ public final class VideoGestures {
     private static final String TAG = "VideoGestures";
     private static final String MENU_OPEN_TOKEN = "__bvp_menu:1";
     private static final String MENU_CLOSE_TOKEN = "__bvp_menu:0";
+    private static final String SYNC_TOKEN = "__bvp_sync";
     private static final int STREAM_MUSIC = AudioManager.STREAM_MUSIC;
     private static final long HUD_HIDE_MS = 750L;
 
@@ -68,7 +69,49 @@ public final class VideoGestures {
 
     private VideoGestures() {}
 
-    /** Called from {@code WebContentsDelegateAndroid.addMessageToConsole} when JS menu opens/closes. */
+    /** Returns true when the ExclusiveAccessBubble fullscreen exit hint should be suppressed. */
+    public static boolean shouldHideExitBubble() {
+        return MorphePrefs.isVideoExitBubbleHidden();
+    }
+
+    /** Pushes the latest MorphePrefs video-player toggle JSON to the active tab (fail-soft). */
+    public static void pushConfigToActiveTab(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        final String json = MorphePrefs.getVideoPlayerConfigJson(activity);
+        final String js = "(function(){try{var c=" + json
+                + ";document.documentElement.dataset.bvpCfg=JSON.stringify(c);"
+                + "document.dispatchEvent(new CustomEvent('bvp-cfg',{detail:c}));}catch(e){}})();";
+        Runnable task = () -> {
+            try {
+                Object tab = null;
+                try {
+                    tab = activity.getClass().getMethod("getActivityTab").invoke(activity);
+                } catch (Throwable ignored) {
+                }
+                if (tab == null) return;
+                Object webContents = tab.getClass().getMethod("getWebContents").invoke(tab);
+                if (webContents == null) return;
+                for (java.lang.reflect.Method m : webContents.getClass().getMethods()) {
+                    if ("evaluateJavaScript".equals(m.getName())) {
+                        Class<?>[] params = m.getParameterTypes();
+                        if (params.length == 2 && params[0] == String.class) {
+                            m.invoke(webContents, js, null);
+                            return;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Fail-soft across obfuscated or changing Chromium builds.
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else {
+            MAIN.post(task);
+        }
+    }
+
+    /** Called from {@code WebContentsDelegateAndroid.addMessageToConsole} when JS menu opens/closes or requests config sync. */
     public static void onConsoleMessage(String message) {
         if (message == null) return;
         try {
@@ -80,6 +123,8 @@ public final class VideoGestures {
                 }
             } else if (MENU_CLOSE_TOKEN.equals(message)) {
                 sMenuOpen = false;
+            } else if (SYNC_TOKEN.equals(message)) {
+                pushConfigToActiveTab(sCurrentActivity.get());
             }
         } catch (Throwable t) {
             Log.w(TAG, "onConsoleMessage failed", t);
@@ -90,10 +135,13 @@ public final class VideoGestures {
     public static void onActivityResumed(Activity activity) {
         if (activity == null) return;
         try {
+            MorphePrefs.init(activity);
             registerCallbacksOnce(activity.getApplication());
             sCurrentActivity = new WeakReference<>(activity);
-            if (hasAnyFullscreen()) {
+            if (hasAnyFullscreen() && MorphePrefs.isVideoGesturesEnabled(activity)) {
                 MAIN.post(() -> attachOverlayIfNeeded(activity));
+            } else if (!MorphePrefs.isVideoGesturesEnabled(activity)) {
+                MAIN.post(VideoGestures::detachOverlay);
             }
         } catch (Throwable t) {
             Log.w(TAG, "onActivityResumed failed", t);
@@ -119,6 +167,7 @@ public final class VideoGestures {
             MAIN.post(() -> {
                 Activity activity = sCurrentActivity.get();
                 if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                    pushConfigToActiveTab(activity);
                     attachOverlayIfNeeded(activity);
                 }
             });
@@ -258,6 +307,10 @@ public final class VideoGestures {
 
     private static void attachOverlayIfNeeded(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!MorphePrefs.isVideoGesturesEnabled(activity)) {
+            detachOverlay();
+            return;
+        }
         if (activity.isInPictureInPictureMode()) {
             detachOverlay();
             return;
@@ -443,7 +496,7 @@ public final class VideoGestures {
         public boolean onTouchEvent(MotionEvent event) {
             if (isForwarding || event == null) return false;
             try {
-                if (activity.isInPictureInPictureMode()) {
+                if (activity.isInPictureInPictureMode() || !MorphePrefs.isVideoGesturesEnabled(activity)) {
                     handler.removeCallbacks(holdForwardRunnable);
                     forwardDirect(event);
                     return false;

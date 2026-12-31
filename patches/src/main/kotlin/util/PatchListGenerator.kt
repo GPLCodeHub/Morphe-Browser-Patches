@@ -43,6 +43,7 @@ private fun generatePatchList(version: String, patches: Set<Patch>) {
     val preferredOrder = listOf(
         "Brave Extensions toolbar button",
         "Brave Enhanced Video Player",
+        "Morphe Patches Settings",
     )
     val patchesMap = patches.sortedWith(
         compareBy<Patch>(

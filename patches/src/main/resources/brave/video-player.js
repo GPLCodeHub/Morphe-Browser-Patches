@@ -21,6 +21,39 @@
     const fullscreen = () => document.fullscreenElement;
     const queue = new Set();
     let player;
+    const cfg = {
+        enabled: true,
+        floatingBar: true,
+        gestures: true,
+        longPressSpeed: true,
+        doubleTapSeek: true,
+        fitToScreen: true,
+    };
+    function applyCfg(raw) {
+        if (!raw || typeof raw !== 'object') return;
+        for (const k of Object.keys(cfg)) {
+            if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
+        }
+        if (!cfg.enabled && player) {
+            player.dispose();
+            player = null;
+        }
+    }
+    function readCfg() {
+        try {
+            const raw = document.documentElement?.dataset?.bvpCfg;
+            if (raw) applyCfg(JSON.parse(raw));
+        } catch {}
+    }
+    function requestCfgSync() {
+        try { console.log('__bvp_sync'); } catch {}
+    }
+    readCfg();
+    requestCfgSync();
+    document.addEventListener('bvp-cfg', e => {
+        if (e?.detail) applyCfg(e.detail);
+        else readCfg();
+    });
 
     function select(video) {
         if (player?.video !== video) {
@@ -31,12 +64,16 @@
     }
 
     function onPlayback({ target }) {
+        readCfg();
+        if (!cfg.enabled) return;
         if (!(target instanceof HTMLVideoElement) || player?.busy() || !visible(target)) return;
         if (fullscreen() && !fullscreen().contains(target)) return;
         select(target).show();
     }
     document.addEventListener('playing', onPlayback, true);
     document.addEventListener('pointerdown', event => {
+        readCfg();
+        if (!cfg.enabled) return;
         if (event.target === player?.host || fullscreen()) return;
         if (player?.busy()) {
             if (event.target === player.video) player.show();
@@ -53,6 +90,12 @@
     }, { capture: true, passive: true });
 
     document.addEventListener('fullscreenchange', () => {
+        readCfg();
+        requestCfgSync();
+        if (!cfg.enabled) {
+            player?.leave();
+            return;
+        }
         const root = fullscreen();
         const video = root && (root.matches('video') ? root :
             videos().filter(v => root.contains(v) && visible(v)).sort((a, b) => a.paused - b.paused)[0]);
@@ -60,6 +103,9 @@
         else player?.leave();
     });
     addEventListener('pageshow', () => {
+        readCfg();
+        requestCfgSync();
+        if (!cfg.enabled) return;
         const video = videos().find(v => !v.paused && visible(v));
         if (video) select(video).show();
     });
@@ -272,6 +318,17 @@
             }, 3400);
         }
         function show() {
+            readCfg();
+            if (!cfg.enabled) {
+                bar.hidden = stage.hidden = true;
+                if (host.matches(':popover-open')) host.hidePopover();
+                return;
+            }
+            if (!expanded && !cfg.floatingBar) {
+                bar.hidden = true;
+                if (host.matches(':popover-open')) host.hidePopover();
+                return;
+            }
             if (expanded && hideNative && !document.adoptedStyleSheets.includes(native)) {
                 video.setAttribute(controlAttribute, '');
                 document.adoptedStyleSheets.push(native);
@@ -375,9 +432,13 @@
             });
         }
         function enter() {
+            readCfg();
+            if (!cfg.enabled) return;
             if (mini) stopMini();
-            fit = 0;
-            style('object-fit', 'contain');
+            if (cfg.fitToScreen) {
+                fit = 0;
+                style('object-fit', 'contain');
+            }
             host.hidePopover();
             // Chromium makes siblings of a fullscreen video inert. A modal
             // dialog keeps the controls interactive without moving the video.
@@ -680,12 +741,18 @@
             gestureTime = null;
         }
         function tap(x) {
+            readCfg();
             const now = performance.now();
             const side = x < 0.35 ? -1 : x > 0.65 ? 1 : 0;
             clearTimeout(tapTimer);
             if (lastTap?.side === side && now - lastTap.time < 300) {
                 lastTap = null;
                 if (!side) return togglePlay();
+                if (!cfg.doubleTapSeek) {
+                    if (stage.classList.contains('hidden')) show();
+                    else stage.classList.add('hidden');
+                    return;
+                }
                 const [start, end] = bounds();
                 if (end > start) {
                     video.currentTime = clamp(video.currentTime + side * 10, start, end);
@@ -702,6 +769,7 @@
         listen(touch, 'contextmenu', e => e.preventDefault());
         listen(touch, 'pointerdown', e => {
             if (drag || e.button !== 0) return;
+            readCfg();
             clearTimeout(tapTimer);
             touch.setPointerCapture(e.pointerId);
             const r = touch.getBoundingClientRect();
@@ -709,7 +777,7 @@
                 id: e.pointerId, x: e.clientX, y: e.clientY, fraction: (e.clientX - r.left) / r.width,
                 time: video.currentTime, rate: video.playbackRate, width: r.width, height: r.height,
             };
-            if (locked || !menu.hidden || video.paused) return;
+            if (locked || !menu.hidden || video.paused || !cfg.longPressSpeed) return;
             holdTimer = setTimeout(() => {
                 if (!drag || drag.id !== e.pointerId) return;
                 drag.rate = video.playbackRate;

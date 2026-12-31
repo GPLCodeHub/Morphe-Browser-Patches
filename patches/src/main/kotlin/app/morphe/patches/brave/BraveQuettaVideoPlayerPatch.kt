@@ -15,6 +15,7 @@
 package app.morphe.patches.brave
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.patch.BytecodePatch
 import app.morphe.patcher.patch.ResourcePatch
 import app.morphe.patcher.patch.bytecodePatch
@@ -241,6 +242,7 @@ private val braveQuettaVideoPlayerResourcesPatch: ResourcePatch = resourcePatch(
         val script = loadVideoPlayerScript()
         val updated = installVideoPlayerIntoPak(pakFile.readBytes(), script)
         pakFile.writeBytes(updated)
+        writeMorphePatchMarker("video_player")
         println("[Quetta Video Player] Installed video-player.js into $BRAVE_RESOURCES_PAK_PATH (${updated.size} B)")
     }
 }
@@ -407,21 +409,39 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
         var bubbleHooks = 0
         classesByType["Lorg/chromium/chrome/browser/ui/ExclusiveAccessBubble;"]?.let { bubbleClass ->
             val mutableBubble = mutableClassDefBy(bubbleClass)
-            mutableBubble.methods.firstOrNull {
-                it.name == "show" && it.parameterTypes.isEmpty() && it.returnType == "V" && it.implementation != null
-            }?.let { m ->
-                m.addInstructions(0, "return-void")
+            fun installBubbleGuard(m: app.morphe.patcher.util.proxy.mutableTypes.MutableMethod) {
+                val impl = m.implementation ?: return
+                val paramSlots = (if (AccessFlags.STATIC.isSet(m.accessFlags)) 0 else 1) +
+                    m.parameterTypes.sumOf { p ->
+                        val t = p.toString()
+                        if (t == "J" || t == "D") 2 else 1
+                    }
+                if (impl.registerCount - paramSlots >= 1) {
+                    m.addInstructionsWithLabels(
+                        0,
+                        """
+                            invoke-static {}, $VIDEO_GESTURES_CLASS->shouldHideExitBubble()Z
+                            move-result v0
+                            if-eqz v0, :morphe_show_bubble
+                            return-void
+                            :morphe_show_bubble
+                            nop
+                        """.trimIndent(),
+                    )
+                } else {
+                    m.addInstructions(0, "return-void")
+                }
                 bubbleHooks++
             }
+            mutableBubble.methods.firstOrNull {
+                it.name == "show" && it.parameterTypes.isEmpty() && it.returnType == "V" && it.implementation != null
+            }?.let(::installBubbleGuard)
             mutableBubble.methods.firstOrNull {
                 it.name == "update" &&
                     it.parameterTypes.map { p -> p.toString() } == listOf("Ljava/lang/String;", "Z") &&
                     it.returnType == "V" &&
                     it.implementation != null
-            }?.let { m ->
-                m.addInstructions(0, "return-void")
-                bubbleHooks++
-            }
+            }?.let(::installBubbleGuard)
         }
 
         check(delegateHooks > 0 || observerHooks > 0) {

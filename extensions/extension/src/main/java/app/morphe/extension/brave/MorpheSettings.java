@@ -1,0 +1,1241 @@
+package app.morphe.extension.brave;
+
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
+import android.os.Process;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Injects a native-looking "Morphe Patches" section at the very top of Brave's Settings page
+ * (above Features) and presents a Material 3 Expressive fullscreen dialog matching Brave's
+ * light, dark, and AMOLED themes.
+ *
+ * <p>Uses reflection for AndroidX Preference APIs and pure Android framework views for the dialog
+ * so it needs zero extra Gradle dependencies, zero compiled resource IDs, and zero manifest edits.
+ */
+public final class MorpheSettings {
+
+    private static final String TAG = "MorpheSettings";
+    private static final String KEY_SECTION = "morphe_patches_section";
+    private static final String KEY_ENTRY = "morphe_patches_entry";
+    private static final String ORIGIN_PREFS_CLASS =
+            "org.chromium.chrome.browser.settings.BraveOriginPreferences";
+
+    private static final int ICON_MORPHE = 0;
+    private static final int ICON_VIDEO = 1;
+    private static final int ICON_EXTENSIONS = 2;
+    private static final int ICON_SPEED = 3;
+    private static final int ICON_ORIGIN = 4;
+    private static final int ICON_PALETTE = 5;
+    private static final int ICON_GRID = 6;
+    private static final int ICON_WALLPAPER = 7;
+    private static final int ICON_BACK = 8;
+    private static final int ICON_RESTART = 9;
+    private static final int ICON_GESTURE = 10;
+    private static final int ICON_BAR = 11;
+    private static final int ICON_BOLT = 12;
+    private static final int ICON_SEEK = 13;
+    private static final int ICON_FIT = 14;
+    private static final int ICON_HINT = 15;
+    private static final int ICON_FLAG = 16;
+    private static final int ICON_CHEVRON = 17;
+
+    private MorpheSettings() {}
+
+    /** Hook invoked from {@code BraveMainPreferencesBase.onResume()V}. */
+    public static void attachToSettings(Object fragment) {
+        if (fragment == null) return;
+        try {
+            Context context = (Context) invokeNoArg(fragment, "getContext");
+            Activity activity = (Activity) invokeNoArg(fragment, "getActivity");
+            Object screen = invokeNoArg(fragment, "getPreferenceScreen");
+            if (context == null || screen == null) return;
+
+            MorphePrefs.init(context);
+            Palette palette = Palette.from(context);
+
+            Object existingEntry = findPreference(fragment, KEY_ENTRY);
+            int installedCount = MorphePrefs.countInstalledPatches(context);
+            String summaryText = buildEntrySummary(installedCount);
+
+            if (existingEntry != null) {
+                invokeSingleArg(existingEntry, "setSummary", CharSequence.class, summaryText);
+                invokeSingleArg(existingEntry, "setOrder", int.class, -1);
+                Object existingSection = findPreference(fragment, KEY_SECTION);
+                if (existingSection != null) {
+                    invokeSingleArg(existingSection, "setOrder", int.class, -2);
+                }
+                return;
+            }
+
+            ClassLoader cl = fragment.getClass().getClassLoader();
+            Class<?> categoryClass = Class.forName("androidx.preference.PreferenceCategory", false, cl);
+            Class<?> prefClass = Class.forName("androidx.preference.Preference", false, cl);
+            Class<?> clickListenerClass = Class.forName(
+                    "androidx.preference.Preference$OnPreferenceClickListener", false, cl);
+
+            Object category = newInstanceWithContext(categoryClass, context);
+            invokeSingleArg(category, "setKey", String.class, KEY_SECTION);
+            invokeSingleArg(category, "setTitle", CharSequence.class, "Morphe Patches");
+            invokeSingleArg(category, "setOrder", int.class, -2);
+            invokeSingleArg(category, "setIconSpaceReserved", boolean.class, false);
+
+            Object entry = newInstanceWithContext(prefClass, context);
+            invokeSingleArg(entry, "setKey", String.class, KEY_ENTRY);
+            invokeSingleArg(entry, "setTitle", CharSequence.class, "Morphe Patches");
+            invokeSingleArg(entry, "setSummary", CharSequence.class, summaryText);
+            invokeSingleArg(entry, "setOrder", int.class, -1);
+
+            Drawable icon = createIconDrawable(context, ICON_MORPHE, palette.accent, 24);
+            invokeSingleArg(entry, "setIcon", Drawable.class, icon);
+
+            final Activity targetActivity = activity;
+            InvocationHandler handler = (proxy, method, args) -> {
+                if ("onPreferenceClick".equals(method.getName())) {
+                    Activity host = targetActivity;
+                    if (host == null || host.isFinishing() || host.isDestroyed()) {
+                        try {
+                            host = (Activity) invokeNoArg(fragment, "getActivity");
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (host != null && !host.isFinishing() && !host.isDestroyed()) {
+                        openSettingsDialog(host, () -> {
+                            try {
+                                int count = MorphePrefs.countInstalledPatches(context);
+                                invokeSingleArg(entry, "setSummary", CharSequence.class, buildEntrySummary(count));
+                            } catch (Throwable ignored) {
+                            }
+                        });
+                    }
+                    return Boolean.TRUE;
+                }
+                if ("toString".equals(method.getName())) return "MorphePatchesClickListener";
+                if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                if ("equals".equals(method.getName())) return proxy == (args != null && args.length > 0 ? args[0] : null);
+                return null;
+            };
+            Object listenerProxy = Proxy.newProxyInstance(
+                    cl, new Class<?>[]{clickListenerClass}, handler);
+            Method setListener = prefClass.getMethod("setOnPreferenceClickListener", clickListenerClass);
+            setListener.invoke(entry, listenerProxy);
+
+            Method addPref = findMethod(screen.getClass(), "addPreference", 1);
+            if (addPref != null) {
+                addPref.invoke(screen, category);
+                addPref.invoke(screen, entry);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "attachToSettings failed", t);
+        }
+    }
+
+    private static String buildEntrySummary(int installedCount) {
+        if (installedCount <= 0) {
+            return "Manage patch toggles & features";
+        }
+        return installedCount + (installedCount == 1 ? " patch" : " patches")
+                + " installed · Toggle features";
+    }
+
+    /** Opens the full-screen Brave-matched Morphe Patches settings dialog. */
+    public static void openSettingsDialog(Activity activity, Runnable onDismissCallback) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        MorphePrefs.init(activity);
+        final Palette p = Palette.from(activity);
+        final float density = activity.getResources().getDisplayMetrics().density;
+
+        final Dialog dialog = new Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        final boolean[] needsRestart = new boolean[]{false};
+
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(p.background);
+        root.setFitsSystemWindows(true);
+
+        // --- Top app bar matching Brave Settings ---
+        LinearLayout topBar = new LinearLayout(activity);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(density, 6), dp(density, 6), dp(density, 8), dp(density, 6));
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(density, 56));
+        root.addView(topBar, tbLp);
+
+        FrameLayout backBtn = createIconButton(activity, density, ICON_BACK, p.textPrimary, p.ripple);
+        backBtn.setContentDescription("Back");
+        backBtn.setOnClickListener(v -> dialog.dismiss());
+        topBar.addView(backBtn, new LinearLayout.LayoutParams(dp(density, 44), dp(density, 44)));
+
+        TextView titleView = new TextView(activity);
+        titleView.setText("Morphe Patches");
+        titleView.setTextColor(p.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleLp.leftMargin = dp(density, 10);
+        topBar.addView(titleView, titleLp);
+
+        final FrameLayout restartTopBtn = createIconButton(activity, density, ICON_RESTART, p.accent, p.ripple);
+        restartTopBtn.setContentDescription("Restart Brave");
+        restartTopBtn.setVisibility(View.GONE);
+        restartTopBtn.setOnClickListener(v -> restartBrave(activity));
+        topBar.addView(restartTopBtn, new LinearLayout.LayoutParams(dp(density, 44), dp(density, 44)));
+
+        // --- Scrollable body ---
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        root.addView(scroll, scrollLp);
+
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(density, 16), dp(density, 4), dp(density, 16), dp(density, 28));
+        scroll.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // --- Restart banner (hidden until a restart-required setting changes) ---
+        final LinearLayout restartBanner = new LinearLayout(activity);
+        restartBanner.setOrientation(LinearLayout.HORIZONTAL);
+        restartBanner.setGravity(Gravity.CENTER_VERTICAL);
+        restartBanner.setPadding(dp(density, 16), dp(density, 12), dp(density, 12), dp(density, 12));
+        restartBanner.setBackground(roundedRect(p.bannerBg, dp(density, 20), dp(density, 1), p.accentSoftBorder));
+        restartBanner.setVisibility(View.GONE);
+
+        TextView bannerText = new TextView(activity);
+        bannerText.setText("Restart Brave to apply changes");
+        bannerText.setTextColor(p.textPrimary);
+        bannerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        bannerText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        restartBanner.addView(bannerText, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView restartPill = new TextView(activity);
+        restartPill.setText("Restart");
+        restartPill.setTextColor(p.onAccent);
+        restartPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        restartPill.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        restartPill.setPadding(dp(density, 16), dp(density, 8), dp(density, 16), dp(density, 8));
+        restartPill.setBackground(rippledRect(p.accent, p.rippleOnAccent, dp(density, 20)));
+        restartPill.setOnClickListener(v -> restartBrave(activity));
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pillLp.leftMargin = dp(density, 10);
+        restartBanner.addView(restartPill, pillLp);
+
+        LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bannerLp.bottomMargin = dp(density, 14);
+        content.addView(restartBanner, bannerLp);
+
+        Runnable markNeedsRestart = () -> {
+            needsRestart[0] = true;
+            restartBanner.setVisibility(View.VISIBLE);
+            restartTopBtn.setVisibility(View.VISIBLE);
+        };
+
+        boolean hasVideo = MorphePrefs.isPatchInstalled(activity, MorphePrefs.PATCH_VIDEO_PLAYER);
+        boolean hasExt = MorphePrefs.isPatchInstalled(activity, MorphePrefs.PATCH_EXTENSIONS_TOOLBAR);
+        boolean hasStartup = MorphePrefs.isPatchInstalled(activity, MorphePrefs.PATCH_STARTUP_OPT);
+        boolean hasOrigin = MorphePrefs.isPatchInstalled(activity, MorphePrefs.PATCH_BRAVE_ORIGIN);
+        boolean hasAmoled = MorphePrefs.isPatchInstalled(activity, MorphePrefs.PATCH_AMOLED_THEME);
+        boolean hasNtp4 = MorphePrefs.isPatchInstalled(activity, MorphePrefs.PATCH_NTP_FOUR_COLUMNS);
+        boolean hasWallpaper = MorphePrefs.isPatchInstalled(activity, MorphePrefs.PATCH_CUSTOM_NTP_WALLPAPER);
+
+        int installedCount = (hasVideo ? 1 : 0) + (hasExt ? 1 : 0) + (hasStartup ? 1 : 0)
+                + (hasOrigin ? 1 : 0) + (hasAmoled ? 1 : 0) + (hasNtp4 ? 1 : 0)
+                + (hasWallpaper ? 1 : 0);
+
+        final List<Runnable> refreshers = new ArrayList<>();
+
+        // --- Section: Brave Enhanced Video Player ---
+        if (hasVideo) {
+            addSectionHeader(activity, content, density, p, "Enhanced Video Player");
+            LinearLayout group = createCardGroup(activity, content, density);
+            final List<View> subRows = new ArrayList<>();
+            final List<MorpheToggleSwitch> subSwitches = new ArrayList<>();
+
+            boolean vpMasterOn = MorphePrefs.getBool(activity, MorphePrefs.KEY_VP_ENABLED, true);
+            Runnable syncJs = () -> VideoGestures.pushConfigToActiveTab(activity);
+
+            MorpheToggleSwitch masterSw = addToggleRow(
+                    activity, group, density, p,
+                    0, 7,
+                    ICON_VIDEO,
+                    "Enhanced Video Player",
+                    "Master switch for bar, controls & gestures",
+                    vpMasterOn,
+                    checked -> {
+                        MorphePrefs.setBool(activity, MorphePrefs.KEY_VP_ENABLED, checked);
+                        setSubEnabled(subRows, subSwitches, checked);
+                        syncJs.run();
+                    });
+            refreshers.add(() -> {
+                boolean on = MorphePrefs.getBool(activity, MorphePrefs.KEY_VP_ENABLED, true);
+                masterSw.setChecked(on, true);
+                setSubEnabled(subRows, subSwitches, on);
+            });
+
+            addVideoSubRow(activity, group, density, p, 1, 7, ICON_BAR,
+                    "Floating Player bar", "Show inline controls on videos",
+                    MorphePrefs.KEY_VP_FLOATING_BAR, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
+            addVideoSubRow(activity, group, density, p, 2, 7, ICON_GESTURE,
+                    "Brightness & volume gestures", "Swipe left/right in fullscreen",
+                    MorphePrefs.KEY_VP_GESTURES, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
+            addVideoSubRow(activity, group, density, p, 3, 7, ICON_BOLT,
+                    "Long-press 2× speed", "Hold video to speed up playback",
+                    MorphePrefs.KEY_VP_LONG_PRESS_SPEED, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
+            addVideoSubRow(activity, group, density, p, 4, 7, ICON_SEEK,
+                    "Double-tap seek (±10s)", "Tap left or right side to skip",
+                    MorphePrefs.KEY_VP_DOUBLE_TAP_SEEK, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
+            addVideoSubRow(activity, group, density, p, 5, 7, ICON_FIT,
+                    "Default fit to screen", "Auto object-fit contain in fullscreen",
+                    MorphePrefs.KEY_VP_FIT_TO_SCREEN, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
+            addVideoSubRow(activity, group, density, p, 6, 7, ICON_HINT,
+                    "Hide exit fullscreen hint", "Suppress Chromium exit bubble",
+                    MorphePrefs.KEY_VP_HIDE_EXIT_BUBBLE, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
+        }
+
+        // --- Section: Brave Extensions Toolbar ---
+        if (hasExt) {
+            addSectionHeader(activity, content, density, p, "Extensions Toolbar");
+            LinearLayout group = createCardGroup(activity, content, density);
+
+            MorpheToggleSwitch btnSw = addToggleRow(
+                    activity, group, density, p,
+                    0, 2,
+                    ICON_EXTENSIONS,
+                    "Show Extensions button",
+                    "Display puzzle icon next to tab switcher",
+                    MorphePrefs.getBool(activity, MorphePrefs.KEY_EXT_TOOLBAR_ENABLED, true),
+                    checked -> {
+                        MorphePrefs.setBool(activity, MorphePrefs.KEY_EXT_TOOLBAR_ENABLED, checked);
+                        markNeedsRestart.run();
+                    });
+            MorpheToggleSwitch flagSw = addToggleRow(
+                    activity, group, density, p,
+                    1, 2,
+                    ICON_FLAG,
+                    "Auto-enable extensions flag",
+                    "Enables brave-android-extensions on startup · Restart",
+                    MorphePrefs.getBool(activity, MorphePrefs.KEY_EXT_AUTO_ENABLE_FLAG, true),
+                    checked -> {
+                        MorphePrefs.setBool(activity, MorphePrefs.KEY_EXT_AUTO_ENABLE_FLAG, checked);
+                        markNeedsRestart.run();
+                    });
+            refreshers.add(() -> {
+                btnSw.setChecked(MorphePrefs.getBool(activity, MorphePrefs.KEY_EXT_TOOLBAR_ENABLED, true), true);
+                flagSw.setChecked(MorphePrefs.getBool(activity, MorphePrefs.KEY_EXT_AUTO_ENABLE_FLAG, true), true);
+            });
+        }
+
+        // --- Section: Performance ---
+        if (hasStartup) {
+            addSectionHeader(activity, content, density, p, "Performance");
+            LinearLayout group = createCardGroup(activity, content, density);
+
+            MorpheToggleSwitch optSw = addToggleRow(
+                    activity, group, density, p,
+                    0, 1,
+                    ICON_SPEED,
+                    "Startup optimization",
+                    "Skip OEM partner customizations · Restart",
+                    MorphePrefs.getBool(activity, MorphePrefs.KEY_STARTUP_OPT_ENABLED, true),
+                    checked -> {
+                        MorphePrefs.setBool(activity, MorphePrefs.KEY_STARTUP_OPT_ENABLED, checked);
+                        markNeedsRestart.run();
+                    });
+            refreshers.add(() -> optSw.setChecked(
+                    MorphePrefs.getBool(activity, MorphePrefs.KEY_STARTUP_OPT_ENABLED, true), true));
+        }
+
+        // --- Section: Brave Origin ---
+        if (hasOrigin) {
+            addSectionHeader(activity, content, density, p, "Brave Origin");
+            LinearLayout group = createCardGroup(activity, content, density);
+            addActionRow(activity, group, density, p, 0, 1, ICON_ORIGIN,
+                    "Manage Origin switches",
+                    "Rewards, News, Wallet, VPN, Leo AI & telemetry",
+                    () -> openBraveOriginSettings(activity));
+        }
+
+        // --- Section: Static installed patches ---
+        int staticCount = (hasAmoled ? 1 : 0) + (hasNtp4 ? 1 : 0) + (hasWallpaper ? 1 : 0);
+        if (staticCount > 0) {
+            addSectionHeader(activity, content, density, p, "Applied Statically");
+            LinearLayout group = createCardGroup(activity, content, density);
+            int idx = 0;
+            if (hasAmoled) {
+                addInfoRow(activity, group, density, p, idx++, staticCount, ICON_PALETTE,
+                        "Brave AMOLED theme", "Baked into dark resources · Re-patch to change");
+            }
+            if (hasNtp4) {
+                addInfoRow(activity, group, density, p, idx++, staticCount, ICON_GRID,
+                        "NTP four-column tiles", "Applied statically · Re-patch to change");
+            }
+            if (hasWallpaper) {
+                addInfoRow(activity, group, density, p, idx, staticCount, ICON_WALLPAPER,
+                        "Custom NTP wallpaper", "Selected at patch time · Re-patch to change");
+            }
+        }
+
+        // --- Empty state if no other patch markers found ---
+        if (installedCount == 0) {
+            addSectionHeader(activity, content, density, p, "Installed Patches");
+            LinearLayout group = createCardGroup(activity, content, density);
+            addInfoRow(activity, group, density, p, 0, 1, ICON_MORPHE,
+                    "No toggleable patches detected",
+                    "Select Video Player, Extensions Toolbar, or Startup Optimization when patching in Morphe Manager.");
+        }
+
+        // --- Footer & Reset button ---
+        if (hasVideo || hasExt || hasStartup) {
+            LinearLayout actions = new LinearLayout(activity);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            actLp.topMargin = dp(density, 20);
+            content.addView(actions, actLp);
+
+            TextView resetBtn = new TextView(activity);
+            resetBtn.setText("Reset toggles to default");
+            resetBtn.setTextColor(p.accent);
+            resetBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            resetBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            resetBtn.setPadding(dp(density, 22), dp(density, 12), dp(density, 22), dp(density, 12));
+            resetBtn.setBackground(rippledRect(p.cardBg, p.ripple, dp(density, 24)));
+            resetBtn.setOnClickListener(v -> showResetConfirm(activity, p, () -> {
+                MorphePrefs.resetAll(activity);
+                for (Runnable r : refreshers) r.run();
+                if (hasVideo) VideoGestures.pushConfigToActiveTab(activity);
+                if (hasExt || hasStartup) markNeedsRestart.run();
+                Toast.makeText(activity, "All toggles reset to default", Toast.LENGTH_SHORT).show();
+            }));
+            actions.addView(resetBtn);
+        }
+
+        TextView footer = new TextView(activity);
+        footer.setText("Morphe Browser Patches · " + installedCount
+                + (installedCount == 1 ? " patch" : " patches") + " installed");
+        footer.setTextColor(p.textSecondary);
+        footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        footer.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footLp.topMargin = dp(density, 16);
+        content.addView(footer, footLp);
+
+        dialog.setContentView(root);
+        dialog.setOnDismissListener(d -> {
+            if (onDismissCallback != null) onDismissCallback.run();
+        });
+
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            window.setBackgroundDrawable(new ColorDrawable(p.background));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.setStatusBarColor(p.background);
+            window.setNavigationBarColor(p.background);
+            if (!p.isDark) {
+                View decor = window.getDecorView();
+                int flags = decor.getSystemUiVisibility();
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(flags);
+            }
+        }
+        dialog.show();
+    }
+
+    private static void addVideoSubRow(
+            Activity activity,
+            LinearLayout group,
+            float density,
+            Palette p,
+            int index,
+            int total,
+            int iconId,
+            String title,
+            String subtitle,
+            String prefKey,
+            boolean masterOn,
+            List<View> subRows,
+            List<MorpheToggleSwitch> subSwitches,
+            List<Runnable> refreshers,
+            Runnable syncJs) {
+        final View[] rowHolder = new View[1];
+        MorpheToggleSwitch sw = addToggleRow(
+                activity, group, density, p, index, total, iconId, title, subtitle,
+                MorphePrefs.getBool(activity, prefKey, true),
+                checked -> {
+                    MorphePrefs.setBool(activity, prefKey, checked);
+                    syncJs.run();
+                });
+        rowHolder[0] = (View) sw.getParent();
+        subRows.add(rowHolder[0]);
+        subSwitches.add(sw);
+        setRowInteractive(rowHolder[0], sw, masterOn);
+        refreshers.add(() -> sw.setChecked(MorphePrefs.getBool(activity, prefKey, true), true));
+    }
+
+    private static void setSubEnabled(
+            List<View> rows, List<MorpheToggleSwitch> switches, boolean enabled) {
+        for (int i = 0; i < rows.size(); i++) {
+            setRowInteractive(rows.get(i), switches.get(i), enabled);
+        }
+    }
+
+    private static void setRowInteractive(View row, MorpheToggleSwitch sw, boolean enabled) {
+        row.setEnabled(enabled);
+        row.setClickable(enabled);
+        sw.setEnabled(enabled);
+        row.animate().alpha(enabled ? 1f : 0.42f).setDuration(160).start();
+    }
+
+    private static void addSectionHeader(
+            Context ctx, LinearLayout parent, float density, Palette p, String text) {
+        TextView header = new TextView(ctx);
+        header.setText(text);
+        header.setTextColor(p.sectionHeader);
+        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        header.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(density, 12);
+        lp.topMargin = dp(density, 18);
+        lp.bottomMargin = dp(density, 8);
+        parent.addView(header, lp);
+    }
+
+    private static LinearLayout createCardGroup(Context ctx, LinearLayout parent, float density) {
+        LinearLayout group = new LinearLayout(ctx);
+        group.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        parent.addView(group, lp);
+        return group;
+    }
+
+    private static MorpheToggleSwitch addToggleRow(
+            Context ctx,
+            LinearLayout group,
+            float density,
+            Palette p,
+            int index,
+            int total,
+            int iconId,
+            String title,
+            String subtitle,
+            boolean initial,
+            OnToggleListener listener) {
+        LinearLayout row = buildBaseRow(ctx, group, density, p, index, total, iconId, title, subtitle, true);
+        final MorpheToggleSwitch sw = new MorpheToggleSwitch(ctx, density, p, initial);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                dp(density, 52), dp(density, 32));
+        swLp.leftMargin = dp(density, 12);
+        row.addView(sw, swLp);
+
+        row.setOnClickListener(v -> {
+            if (!row.isEnabled()) return;
+            boolean next = !sw.isChecked();
+            sw.setChecked(next, true);
+            if (listener != null) listener.onToggle(next);
+        });
+        sw.setOnClickListener(v -> row.performClick());
+        return sw;
+    }
+
+    private static void addActionRow(
+            Context ctx,
+            LinearLayout group,
+            float density,
+            Palette p,
+            int index,
+            int total,
+            int iconId,
+            String title,
+            String subtitle,
+            Runnable onClick) {
+        LinearLayout row = buildBaseRow(ctx, group, density, p, index, total, iconId, title, subtitle, true);
+        ImageView chevron = new ImageView(ctx);
+        chevron.setImageDrawable(createIconDrawable(ctx, ICON_CHEVRON, p.textSecondary, 20));
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                dp(density, 20), dp(density, 20));
+        cLp.leftMargin = dp(density, 8);
+        row.addView(chevron, cLp);
+        row.setOnClickListener(v -> {
+            if (onClick != null) onClick.run();
+        });
+    }
+
+    private static void addInfoRow(
+            Context ctx,
+            LinearLayout group,
+            float density,
+            Palette p,
+            int index,
+            int total,
+            int iconId,
+            String title,
+            String subtitle) {
+        LinearLayout row = buildBaseRow(ctx, group, density, p, index, total, iconId, title, subtitle, false);
+        TextView badge = new TextView(ctx);
+        badge.setText("Static");
+        badge.setTextColor(p.accent);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        badge.setPadding(dp(density, 10), dp(density, 4), dp(density, 10), dp(density, 4));
+        badge.setBackground(roundedRect(p.badgeBg, dp(density, 12), 0, 0));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.leftMargin = dp(density, 10);
+        row.addView(badge, bLp);
+    }
+
+    private static LinearLayout buildBaseRow(
+            Context ctx,
+            LinearLayout group,
+            float density,
+            Palette p,
+            int index,
+            int total,
+            int iconId,
+            String title,
+            String subtitle,
+            boolean clickable) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(density, 64));
+        row.setPadding(dp(density, 16), dp(density, 12), dp(density, 16), dp(density, 12));
+
+        float outer = dp(density, 22);
+        float inner = dp(density, 4);
+        float topR = (index == 0) ? outer : inner;
+        float botR = (index == total - 1) ? outer : inner;
+        float[] radii = {topR, topR, topR, topR, botR, botR, botR, botR};
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(p.cardBg);
+        bg.setCornerRadii(radii);
+        if (clickable) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setColor(Color.WHITE);
+            mask.setCornerRadii(radii);
+            row.setBackground(new RippleDrawable(ColorStateList.valueOf(p.ripple), bg, mask));
+            row.setClickable(true);
+            row.setFocusable(true);
+        } else {
+            row.setBackground(bg);
+        }
+
+        ImageView iconView = new ImageView(ctx);
+        iconView.setImageDrawable(createIconDrawable(ctx, iconId, p.accent, 24));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+                dp(density, 24), dp(density, 24));
+        iconLp.rightMargin = dp(density, 16);
+        row.addView(iconView, iconLp);
+
+        LinearLayout textCol = new LinearLayout(ctx);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+
+        TextView titleView = new TextView(ctx);
+        titleView.setText(title);
+        titleView.setTextColor(p.textPrimary);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleView.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        textCol.addView(titleView);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView subView = new TextView(ctx);
+            subView.setText(subtitle);
+            subView.setTextColor(p.textSecondary);
+            subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sLp.topMargin = dp(density, 2);
+            textCol.addView(subView, sLp);
+        }
+
+        row.addView(textCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (index > 0) {
+            rowLp.topMargin = dp(density, 2);
+        }
+        group.addView(row, rowLp);
+        return row;
+    }
+
+    private static void showResetConfirm(Activity activity, Palette p, Runnable onConfirm) {
+        new AlertDialog.Builder(activity)
+                .setTitle("Reset Morphe toggles?")
+                .setMessage("All patch and feature toggles will be restored to enabled (default).")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset", (d, w) -> {
+                    if (onConfirm != null) onConfirm.run();
+                })
+                .show();
+    }
+
+    private static void openBraveOriginSettings(Activity activity) {
+        try {
+            ClassLoader cl = activity.getClassLoader();
+            Class<?> fragClass = Class.forName(ORIGIN_PREFS_CLASS, false, cl);
+            Class<?> settingsActClass = Class.forName(
+                    "org.chromium.chrome.browser.settings.BraveSettingsActivity", false, cl);
+            Intent intent = new Intent(activity, settingsActClass);
+            intent.putExtra("show_fragment", fragClass.getName());
+            activity.startActivity(intent);
+        } catch (Throwable t) {
+            Log.w(TAG, "Unable to open BraveOriginPreferences", t);
+            Toast.makeText(activity,
+                    "Open Brave Settings → Brave Origin to adjust Origin switches",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static void restartBrave(Activity activity) {
+        try {
+            Intent launch = activity.getPackageManager()
+                    .getLaunchIntentForPackage(activity.getPackageName());
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                activity.startActivity(launch);
+            }
+            activity.finishAffinity();
+            Process.killProcess(Process.myPid());
+        } catch (Throwable t) {
+            Log.w(TAG, "restartBrave failed", t);
+        }
+    }
+
+    // --- Reflection helpers ---
+    private static Object findPreference(Object fragment, String key) {
+        try {
+            Method m = fragment.getClass().getMethod("findPreference", CharSequence.class);
+            return m.invoke(fragment, key);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Object newInstanceWithContext(Class<?> cls, Context ctx) throws Exception {
+        Constructor<?> ctor = cls.getConstructor(Context.class);
+        return ctor.newInstance(ctx);
+    }
+
+    private static Object invokeNoArg(Object target, String name) throws Exception {
+        Method m = target.getClass().getMethod(name);
+        return m.invoke(target);
+    }
+
+    private static void invokeSingleArg(Object target, String name, Class<?> paramType, Object arg)
+            throws Exception {
+        Method m = target.getClass().getMethod(name, paramType);
+        m.invoke(target, arg);
+    }
+
+    private static Method findMethod(Class<?> cls, String name, int paramCount) {
+        for (Method m : cls.getMethods()) {
+            if (m.getName().equals(name) && m.getParameterTypes().length == paramCount) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    // --- Drawing & Theme Helpers ---
+    private static int dp(float density, float value) {
+        return Math.round(value * density);
+    }
+
+    private static GradientDrawable roundedRect(int fill, float radius, int strokeW, int strokeColor) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(radius);
+        if (strokeW > 0) d.setStroke(strokeW, strokeColor);
+        return d;
+    }
+
+    private static RippleDrawable rippledRect(int fill, int rippleColor, float radius) {
+        GradientDrawable content = roundedRect(fill, radius, 0, 0);
+        GradientDrawable mask = roundedRect(Color.WHITE, radius, 0, 0);
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
+    }
+
+    private static FrameLayout createIconButton(
+            Context ctx, float density, int iconId, int tint, int ripple) {
+        FrameLayout box = new FrameLayout(ctx);
+        box.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(ripple),
+                null,
+                roundedRect(Color.WHITE, dp(density, 22), 0, 0)));
+        box.setClickable(true);
+        box.setFocusable(true);
+        ImageView iv = new ImageView(ctx);
+        iv.setImageDrawable(createIconDrawable(ctx, iconId, tint, 24));
+        box.addView(iv, new FrameLayout.LayoutParams(
+                dp(density, 24), dp(density, 24), Gravity.CENTER));
+        return box;
+    }
+
+    private static Drawable createIconDrawable(Context ctx, int iconId, int color, int sizeDp) {
+        float density = ctx.getResources().getDisplayMetrics().density;
+        int px = Math.max(24, Math.round(sizeDp * density));
+        Bitmap bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        float s = px / 24f;
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(color);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.9f * s);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+
+        switch (iconId) {
+            case ICON_MORPHE: {
+                // Layered diamond / sliders mark matching Brave's clean outline icons
+                Path path = new Path();
+                path.moveTo(12 * s, 3.5f * s);
+                path.lineTo(20.5f * s, 8 * s);
+                path.lineTo(12 * s, 12.5f * s);
+                path.lineTo(3.5f * s, 8 * s);
+                path.close();
+                c.drawPath(path, p);
+                Path p2 = new Path();
+                p2.moveTo(3.5f * s, 12 * s);
+                p2.lineTo(12 * s, 16.5f * s);
+                p2.lineTo(20.5f * s, 12 * s);
+                c.drawPath(p2, p);
+                Path p3 = new Path();
+                p3.moveTo(3.5f * s, 16 * s);
+                p3.lineTo(12 * s, 20.5f * s);
+                p3.lineTo(20.5f * s, 16 * s);
+                c.drawPath(p3, p);
+                break;
+            }
+            case ICON_VIDEO: {
+                c.drawRoundRect(new RectF(3 * s, 5 * s, 21 * s, 19 * s), 3 * s, 3 * s, p);
+                Path play = new Path();
+                play.moveTo(10 * s, 9 * s);
+                play.lineTo(15.5f * s, 12 * s);
+                play.lineTo(10 * s, 15 * s);
+                play.close();
+                c.drawPath(play, p);
+                break;
+            }
+            case ICON_EXTENSIONS: {
+                // Simple puzzle outline
+                Path path = new Path();
+                path.moveTo(5 * s, 9 * s);
+                path.lineTo(9 * s, 9 * s);
+                path.quadTo(9 * s, 5 * s, 12 * s, 5 * s);
+                path.quadTo(15 * s, 5 * s, 15 * s, 9 * s);
+                path.lineTo(19 * s, 9 * s);
+                path.lineTo(19 * s, 13 * s);
+                path.quadTo(15.5f * s, 13 * s, 15.5f * s, 15.5f * s);
+                path.quadTo(15.5f * s, 18 * s, 19 * s, 18 * s);
+                path.lineTo(19 * s, 20 * s);
+                path.lineTo(5 * s, 20 * s);
+                path.close();
+                c.drawPath(path, p);
+                break;
+            }
+            case ICON_SPEED:
+            case ICON_BOLT: {
+                Path path = new Path();
+                path.moveTo(13 * s, 3 * s);
+                path.lineTo(5 * s, 13 * s);
+                path.lineTo(11.5f * s, 13 * s);
+                path.lineTo(10.5f * s, 21 * s);
+                path.lineTo(19 * s, 10.5f * s);
+                path.lineTo(12.5f * s, 10.5f * s);
+                path.close();
+                c.drawPath(path, p);
+                break;
+            }
+            case ICON_ORIGIN: {
+                Path shield = new Path();
+                shield.moveTo(12 * s, 3.5f * s);
+                shield.lineTo(19 * s, 6.5f * s);
+                shield.lineTo(19 * s, 12 * s);
+                shield.quadTo(19 * s, 17.5f * s, 12 * s, 20.5f * s);
+                shield.quadTo(5 * s, 17.5f * s, 5 * s, 12 * s);
+                shield.lineTo(5 * s, 6.5f * s);
+                shield.close();
+                c.drawPath(shield, p);
+                c.drawLine(9 * s, 12 * s, 11.2f * s, 14.2f * s, p);
+                c.drawLine(11.2f * s, 14.2f * s, 15.5f * s, 9.8f * s, p);
+                break;
+            }
+            case ICON_PALETTE: {
+                c.drawCircle(12 * s, 12 * s, 8.5f * s, p);
+                p.setStyle(Paint.Style.FILL);
+                c.drawCircle(9 * s, 9.5f * s, 1.3f * s, p);
+                c.drawCircle(14.5f * s, 9.5f * s, 1.3f * s, p);
+                c.drawCircle(9 * s, 14.5f * s, 1.3f * s, p);
+                break;
+            }
+            case ICON_GRID: {
+                c.drawRoundRect(new RectF(4 * s, 4 * s, 10.5f * s, 10.5f * s), 1.8f * s, 1.8f * s, p);
+                c.drawRoundRect(new RectF(13.5f * s, 4 * s, 20 * s, 10.5f * s), 1.8f * s, 1.8f * s, p);
+                c.drawRoundRect(new RectF(4 * s, 13.5f * s, 10.5f * s, 20 * s), 1.8f * s, 1.8f * s, p);
+                c.drawRoundRect(new RectF(13.5f * s, 13.5f * s, 20 * s, 20 * s), 1.8f * s, 1.8f * s, p);
+                break;
+            }
+            case ICON_WALLPAPER: {
+                c.drawRoundRect(new RectF(3.5f * s, 5 * s, 20.5f * s, 19 * s), 2.5f * s, 2.5f * s, p);
+                c.drawCircle(8.5f * s, 9.5f * s, 1.5f * s, p);
+                Path mnt = new Path();
+                mnt.moveTo(4.5f * s, 17 * s);
+                mnt.lineTo(10.5f * s, 12 * s);
+                mnt.lineTo(14.5f * s, 15 * s);
+                mnt.lineTo(17 * s, 13 * s);
+                mnt.lineTo(20 * s, 16.5f * s);
+                c.drawPath(mnt, p);
+                break;
+            }
+            case ICON_BACK: {
+                c.drawLine(19 * s, 12 * s, 5.5f * s, 12 * s, p);
+                c.drawLine(11.5f * s, 6 * s, 5.5f * s, 12 * s, p);
+                c.drawLine(11.5f * s, 18 * s, 5.5f * s, 12 * s, p);
+                break;
+            }
+            case ICON_RESTART: {
+                c.drawArc(new RectF(5 * s, 5 * s, 19 * s, 19 * s), 45, 290, false, p);
+                c.drawLine(15.5f * s, 4.5f * s, 18.5f * s, 8 * s, p);
+                c.drawLine(18.5f * s, 8 * s, 14.5f * s, 8.5f * s, p);
+                break;
+            }
+            case ICON_GESTURE: {
+                c.drawLine(8 * s, 5 * s, 8 * s, 19 * s, p);
+                c.drawLine(5.5f * s, 7.5f * s, 8 * s, 5 * s, p);
+                c.drawLine(10.5f * s, 7.5f * s, 8 * s, 5 * s, p);
+                c.drawLine(16 * s, 5 * s, 16 * s, 19 * s, p);
+                c.drawLine(13.5f * s, 16.5f * s, 16 * s, 19 * s, p);
+                c.drawLine(18.5f * s, 16.5f * s, 16 * s, 19 * s, p);
+                break;
+            }
+            case ICON_BAR: {
+                c.drawRoundRect(new RectF(3 * s, 8 * s, 21 * s, 16 * s), 4 * s, 4 * s, p);
+                c.drawCircle(8 * s, 12 * s, 1.3f * s, p);
+                c.drawCircle(12 * s, 12 * s, 1.3f * s, p);
+                c.drawCircle(16 * s, 12 * s, 1.3f * s, p);
+                break;
+            }
+            case ICON_SEEK: {
+                Path p1 = new Path();
+                p1.moveTo(4 * s, 7 * s);
+                p1.lineTo(11 * s, 12 * s);
+                p1.lineTo(4 * s, 17 * s);
+                p1.close();
+                c.drawPath(p1, p);
+                Path p2 = new Path();
+                p2.moveTo(12.5f * s, 7 * s);
+                p2.lineTo(19.5f * s, 12 * s);
+                p2.lineTo(12.5f * s, 17 * s);
+                p2.close();
+                c.drawPath(p2, p);
+                break;
+            }
+            case ICON_FIT: {
+                c.drawLine(4 * s, 9 * s, 4 * s, 5 * s, p);
+                c.drawLine(4 * s, 5 * s, 8 * s, 5 * s, p);
+                c.drawLine(16 * s, 5 * s, 20 * s, 5 * s, p);
+                c.drawLine(20 * s, 5 * s, 20 * s, 9 * s, p);
+                c.drawLine(20 * s, 15 * s, 20 * s, 19 * s, p);
+                c.drawLine(20 * s, 19 * s, 16 * s, 19 * s, p);
+                c.drawLine(8 * s, 19 * s, 4 * s, 19 * s, p);
+                c.drawLine(4 * s, 19 * s, 4 * s, 15 * s, p);
+                break;
+            }
+            case ICON_HINT: {
+                c.drawCircle(12 * s, 12 * s, 8 * s, p);
+                c.drawLine(5 * s, 5 * s, 19 * s, 19 * s, p);
+                break;
+            }
+            case ICON_FLAG: {
+                c.drawLine(6 * s, 4 * s, 6 * s, 20 * s, p);
+                Path f = new Path();
+                f.moveTo(6 * s, 5 * s);
+                f.lineTo(18 * s, 5 * s);
+                f.lineTo(15.5f * s, 9.5f * s);
+                f.lineTo(18 * s, 14 * s);
+                f.lineTo(6 * s, 14 * s);
+                c.drawPath(f, p);
+                break;
+            }
+            case ICON_CHEVRON: {
+                c.drawLine(9 * s, 6 * s, 15 * s, 12 * s, p);
+                c.drawLine(15 * s, 12 * s, 9 * s, 18 * s, p);
+                break;
+            }
+            default:
+                break;
+        }
+        return new BitmapDrawable(ctx.getResources(), bmp);
+    }
+
+    private interface OnToggleListener {
+        void onToggle(boolean checked);
+    }
+
+    /** Crisp Material 3 pill toggle switch drawn on Canvas with smooth animation. */
+    private static final class MorpheToggleSwitch extends View {
+        private final float density;
+        private final Palette p;
+        private boolean checked;
+        private float progress;
+        private ValueAnimator anim;
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint checkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        MorpheToggleSwitch(Context ctx, float density, Palette p, boolean initial) {
+            super(ctx);
+            this.density = density;
+            this.p = p;
+            this.checked = initial;
+            this.progress = initial ? 1f : 0f;
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(2f * density);
+            checkPaint.setStyle(Paint.Style.STROKE);
+            checkPaint.setStrokeWidth(2f * density);
+            checkPaint.setStrokeCap(Paint.Cap.ROUND);
+            checkPaint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        boolean isChecked() {
+            return checked;
+        }
+
+        void setChecked(boolean next, boolean animate) {
+            if (this.checked == next && (!animate || anim == null)) return;
+            this.checked = next;
+            if (anim != null) anim.cancel();
+            float target = next ? 1f : 0f;
+            if (!animate) {
+                progress = target;
+                invalidate();
+                return;
+            }
+            anim = ValueAnimator.ofFloat(progress, target);
+            anim.setDuration(180);
+            anim.setInterpolator(new DecelerateInterpolator());
+            anim.addUpdateListener(a -> {
+                progress = (Float) a.getAnimatedValue();
+                invalidate();
+            });
+            anim.start();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth();
+            float h = getHeight();
+            float r = h / 2f;
+
+            int trackColor = blend(p.switchOffTrack, p.accent, progress);
+            trackPaint.setColor(trackColor);
+            c.drawRoundRect(0, 0, w, h, r, r, trackPaint);
+
+            if (progress < 0.99f) {
+                strokePaint.setColor(p.switchOffOutline);
+                strokePaint.setAlpha(Math.round(255 * (1f - progress)));
+                float inset = density;
+                c.drawRoundRect(inset, inset, w - inset, h - inset, r - inset, r - inset, strokePaint);
+            }
+
+            float thumbRadius = lerp(8f * density, 12f * density, progress);
+            float startCx = 16f * density;
+            float endCx = w - 16f * density;
+            float cx = lerp(startCx, endCx, progress);
+            float cy = h / 2f;
+
+            thumbPaint.setColor(blend(p.switchOffThumb, p.onAccent, progress));
+            c.drawCircle(cx, cy, thumbRadius, thumbPaint);
+
+            if (progress > 0.35f) {
+                float alpha = Math.min(1f, (progress - 0.35f) / 0.65f);
+                checkPaint.setColor(p.accent);
+                checkPaint.setAlpha(Math.round(255 * alpha));
+                Path ck = new Path();
+                ck.moveTo(cx - 4.2f * density, cy + 0.2f * density);
+                ck.lineTo(cx - 1.2f * density, cy + 3.2f * density);
+                ck.lineTo(cx + 4.5f * density, cy - 2.8f * density);
+                c.drawPath(ck, checkPaint);
+            }
+        }
+
+        private static float lerp(float a, float b, float t) {
+            return a + (b - a) * t;
+        }
+
+        private static int blend(int c1, int c2, float t) {
+            float inv = 1f - t;
+            int a = Math.round(Color.alpha(c1) * inv + Color.alpha(c2) * t);
+            int r = Math.round(Color.red(c1) * inv + Color.red(c2) * t);
+            int g = Math.round(Color.green(c1) * inv + Color.green(c2) * t);
+            int b = Math.round(Color.blue(c1) * inv + Color.blue(c2) * t);
+            return Color.argb(a, r, g, b);
+        }
+    }
+
+    /** Color palette matching Brave Android's Material 3 light, dark, and AMOLED themes. */
+    private static final class Palette {
+        final boolean isDark;
+        final int background;
+        final int cardBg;
+        final int textPrimary;
+        final int textSecondary;
+        final int sectionHeader;
+        final int accent;
+        final int onAccent;
+        final int ripple;
+        final int rippleOnAccent;
+        final int bannerBg;
+        final int accentSoftBorder;
+        final int badgeBg;
+        final int switchOffTrack;
+        final int switchOffOutline;
+        final int switchOffThumb;
+
+        private Palette(
+                boolean isDark, int background, int cardBg, int textPrimary, int textSecondary,
+                int sectionHeader, int accent, int onAccent, int ripple, int rippleOnAccent,
+                int bannerBg, int accentSoftBorder, int badgeBg, int switchOffTrack,
+                int switchOffOutline, int switchOffThumb) {
+            this.isDark = isDark;
+            this.background = background;
+            this.cardBg = cardBg;
+            this.textPrimary = textPrimary;
+            this.textSecondary = textSecondary;
+            this.sectionHeader = sectionHeader;
+            this.accent = accent;
+            this.onAccent = onAccent;
+            this.ripple = ripple;
+            this.rippleOnAccent = rippleOnAccent;
+            this.bannerBg = bannerBg;
+            this.accentSoftBorder = accentSoftBorder;
+            this.badgeBg = badgeBg;
+            this.switchOffTrack = switchOffTrack;
+            this.switchOffOutline = switchOffOutline;
+            this.switchOffThumb = switchOffThumb;
+        }
+
+        static Palette from(Context ctx) {
+            int night = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            boolean dark = night == Configuration.UI_MODE_NIGHT_YES;
+            boolean amoled = dark && MorphePrefs.isPatchInstalled(ctx, MorphePrefs.PATCH_AMOLED_THEME);
+
+            if (amoled) {
+                return new Palette(
+                        true,
+                        0xFF000000, // pure AMOLED black
+                        0xFF141518, // subtle elevated card
+                        0xFFECEEF1,
+                        0xFF9EA4B0,
+                        0xFF9AA0AC,
+                        0xFFA8C7FA,
+                        0xFF062E6F,
+                        0x26FFFFFF,
+                        0x33000000,
+                        0xFF121A29,
+                        0xFF28416E,
+                        0xFF1B273B,
+                        0xFF23252B,
+                        0xFF7D828D,
+                        0xFF9AA0A6);
+            }
+            if (dark) {
+                return new Palette(
+                        true,
+                        0xFF131417,
+                        0xFF1E2025,
+                        0xFFE4E6EB,
+                        0xFFA0A5B0,
+                        0xFFA2A8B4,
+                        0xFFA8C7FA,
+                        0xFF062E6F,
+                        0x22FFFFFF,
+                        0x33000000,
+                        0xFF1A2333,
+                        0xFF2C4570,
+                        0xFF212E45,
+                        0xFF2B2E36,
+                        0xFF838894,
+                        0xFFA0A5B0);
+            }
+            // Light mode — matches user's Brave Settings screenshot (#EEF1F6 bg, #FFFFFF cards, #0B57D0 blue)
+            return new Palette(
+                    false,
+                    0xFFEEF1F6,
+                    0xFFFFFFFF,
+                    0xFF1A1C1E,
+                    0xFF494D56,
+                    0xFF44474E,
+                    0xFF0B57D0,
+                    0xFFFFFFFF,
+                    0x14000000,
+                    0x33FFFFFF,
+                    0xFFE5EEFF,
+                    0xFFB4CCFA,
+                    0xFFE8F0FE,
+                    0xFFE3E6EC,
+                    0xFF74777F,
+                    0xFF74777F);
+        }
+    }
+}

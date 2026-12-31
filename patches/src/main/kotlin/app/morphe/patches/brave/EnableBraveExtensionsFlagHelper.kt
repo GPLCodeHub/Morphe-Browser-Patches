@@ -270,6 +270,9 @@ internal object EnableBraveExtensionsFlagHelper {
         val setOnly = "morphe_ext_set_only"
         val done = "morphe_ext_done"
         return """
+            invoke-static {}, $MORPHE_PREFS_CLASS->isExtensionsAutoFlagEnabled()Z
+            move-result v0
+            if-eqz v0, :$done
             $instanceLoaderSmali
             const-string v1, "$ENABLE_FEATURES_SWITCH"
             $getOp {v0, v1}, $getRef
