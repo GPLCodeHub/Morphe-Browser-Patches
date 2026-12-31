@@ -1,3 +1,9 @@
+## [1.1.0-dev.3](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.2...v1.1.0-dev.3) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **brave:** resolve MainSettings/BraveMainPreferencesBase onResume across R8 merges ([9236901](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/9236901245ddfe91c4f540270bcb3747e99333c7))
+
 ## [1.1.0-dev.2](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.1...v1.1.0-dev.2) (2026-12-31)
 
 ### ✨ New Features
