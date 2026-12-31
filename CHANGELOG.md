@@ -1,3 +1,9 @@
+## [1.1.0-dev.6](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.5...v1.1.0-dev.6) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **brave:** scroll Morphe Patches card with list and harden R8-proof jsBridge discovery ([3439c45](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/3439c456e40280b8f013509858f0565d0df54786))
+
 ## [1.1.0-dev.5](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.4...v1.1.0-dev.5) (2026-12-31)
 
 ### 🐛 Bug Fixes

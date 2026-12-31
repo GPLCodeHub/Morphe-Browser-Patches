@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-31T14:33:08",
-  "description": "## [1.1.0-dev.5](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.4...v1.1.0-dev.5) (2026-12-31)\n\n### 🐛 Bug Fixes\n\n* **brave:** inject R8-proof morpheEvalJs bridge for live video-player toggles ([5a1a9c0](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/5a1a9c0f714d35a1bded6b76299ff849d8712517))",
-  "download_url": "https://github.com/GPLCodeHub/Morphe-Browser-Patches/releases/download/v1.1.0-dev.5/patches-1.1.0-dev.5.mpp",
+  "created_at": "2026-12-31T16:38:31",
+  "description": "## [1.1.0-dev.6](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.5...v1.1.0-dev.6) (2026-12-31)\n\n### 🐛 Bug Fixes\n\n* **brave:** scroll Morphe Patches card with list and harden R8-proof jsBridge discovery ([3439c45](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/3439c456e40280b8f013509858f0565d0df54786))",
+  "download_url": "https://github.com/GPLCodeHub/Morphe-Browser-Patches/releases/download/v1.1.0-dev.6/patches-1.1.0-dev.6.mpp",
   "signature_download_url": "",
-  "version": "1.1.0-dev.5"
+  "version": "1.1.0-dev.6"
 }
