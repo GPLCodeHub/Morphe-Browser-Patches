@@ -91,6 +91,12 @@ public final class MorpheSettings {
             if (context == null || screen == null) return;
 
             MorphePrefs.init(context);
+            // Guard against attaching on unrelated sub-settings fragments if R8 merged onResume into a base class.
+            boolean isMainSettings = findPreference(fragment, "features_section") != null
+                    || findPreference(fragment, "brave_shields_and_privacy") != null
+                    || findPreference(fragment, "general_section") != null
+                    || fragment.getClass().getName().endsWith(".MainSettings");
+            if (!isMainSettings) return;
             Palette palette = Palette.from(context);
 
             Object existingEntry = findPreference(fragment, KEY_ENTRY);
