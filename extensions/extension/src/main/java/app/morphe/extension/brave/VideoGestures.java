@@ -58,6 +58,10 @@ public final class VideoGestures {
     private static final int GESTURE_FORWARDING = 3;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final java.util.Map<Object, WeakReference<Object>> TABS = new java.util.WeakHashMap<>();
+    private static final java.util.Set<Object> VIDEO_PAGES =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    private static final Runnable SYNC = VideoGestures::syncVisibleTab;
     private static volatile boolean sCallbacksRegistered;
     private static volatile boolean sDelegateFullscreen;
     private static volatile boolean sMenuOpen;
@@ -67,92 +71,103 @@ public final class VideoGestures {
     private static volatile GestureOverlayView sOverlay;
     private static volatile WeakReference<Activity> sOverlayOwner = new WeakReference<>(null);
 
-    private static final java.util.Map<Object, WeakReference<Object>> sObserverWebContents =
-            new java.util.WeakHashMap<>();
-    private static volatile java.lang.reflect.Method sCachedEvalMethod;
-    private static volatile Class<?> sCachedEvalClass;
-
     private VideoGestures() {}
-
-    /** Hooked from {@code WebContentsImpl.<init>} right before return. */
-    public static void registerWebContentsSelf(Object webContents) {
-        registerWebContents(webContents, webContents);
-    }
-
-    /** Hooked from {@code WebContentsObserverProxy.<init>(WebContents)} right before return. */
-    public static void registerWebContents(Object observer, Object webContents) {
-        if (observer == null || webContents == null) return;
-        try {
-            synchronized (sObserverWebContents) {
-                sObserverWebContents.put(observer, new WeakReference<>(webContents));
-            }
-            MAIN.post(() -> invokeMorpheEvalJs(webContents, buildConfigJs(MorphePrefs.getAppContext())));
-        } catch (Throwable ignored) {
-        }
-    }
 
     /** Returns true when the ExclusiveAccessBubble fullscreen exit hint should be suppressed. */
     public static boolean shouldHideExitBubble() {
         return MorphePrefs.isVideoExitBubbleHidden();
     }
 
-    private static String buildConfigJs(Context context) {
-        String json = MorphePrefs.getVideoPlayerConfigJson(context);
-        return "(function(){try{var c=" + json
-                + ";document.documentElement.dataset.bvpCfg=JSON.stringify(c);"
-                + "document.dispatchEvent(new Event('bvp-cfg'));}catch(e){}})();";
-    }
-
-    private static void invokeMorpheEvalJs(Object webContents, String js) {
-        if (webContents == null || js == null) return;
-        try {
-            Class<?> cls = webContents.getClass();
-            java.lang.reflect.Method m = sCachedEvalMethod;
-            if (m == null || sCachedEvalClass != cls) {
-                try {
-                    m = cls.getMethod("morpheEvalJs", String.class);
-                } catch (NoSuchMethodException ignored) {
-                    // Fallback if morpheEvalJs wasn't injected on this class.
-                    for (java.lang.reflect.Method cand : cls.getMethods()) {
-                        if ("evaluateJavaScript".equals(cand.getName())
-                                && cand.getParameterTypes().length == 2
-                                && cand.getParameterTypes()[0] == String.class) {
-                            cand.invoke(webContents, js, null);
-                            return;
-                        }
-                    }
-                    return;
-                }
-                sCachedEvalClass = cls;
-                sCachedEvalMethod = m;
-            }
-            m.invoke(webContents, js);
-        } catch (Throwable ignored) {
-            // Fail-soft across destroyed or transitional WebContents instances.
+    /** Hooked after TabImpl writes its WebContents field so only live visible tabs receive messages. */
+    public static void bindTab(Object tab, Object webContents) {
+        if (tab == null || Looper.myLooper() != Looper.getMainLooper()) return;
+        if (webContents == null) {
+            TABS.remove(tab);
+        } else {
+            TABS.put(tab, new WeakReference<>(webContents));
         }
     }
 
-    /** Pushes the latest MorphePrefs video-player toggle JSON to all registered tabs (fail-soft). */
-    public static void pushConfigToActiveTab(Activity activity) {
-        final Context ctx = activity != null ? activity : MorphePrefs.getAppContext();
-        final String js = buildConfigJs(ctx);
-        Runnable task = () -> {
-            java.util.Set<Object> targets = java.util.Collections.newSetFromMap(
-                    new java.util.IdentityHashMap<>());
-            synchronized (sObserverWebContents) {
-                for (WeakReference<Object> ref : sObserverWebContents.values()) {
-                    Object wc = ref != null ? ref.get() : null;
-                    if (wc != null) targets.add(wc);
-                }
-            }
-            for (Object wc : targets) {
-                invokeMorpheEvalJs(wc, js);
-            }
-        };
+    /** Hooked from {@code WebContentsObserverProxy.mediaStartedPlaying(IZZ)V}. */
+    public static void onMediaStarted(Object observer, int id, boolean hasAudio, boolean hasVideo) {
+        if (hasVideo) {
+            markVideoPage(observer);
+        }
+    }
+
+    /** Hooked from {@code primaryPageChanged}, {@code primaryMainFrameRenderProcessGone}, {@code wasDiscarded}, and {@code webContentsDestroyed}. */
+    public static void documentGone(Object observer) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            task.run();
-        } else {
-            MAIN.post(task);
+            VIDEO_PAGES.remove(observer);
+        }
+    }
+
+    /** Called by generated {@code WebContentsImpl.morphePostPlayerConfig(String)V}. */
+    public static boolean isVideoPage(Object observer) {
+        return observer != null
+                && Looper.myLooper() == Looper.getMainLooper()
+                && VIDEO_PAGES.contains(observer);
+    }
+
+    private static void markVideoPage(Object observer) {
+        if (observer == null || Looper.myLooper() != Looper.getMainLooper()) return;
+        VIDEO_PAGES.add(observer);
+        pushConfigToActiveTab(null);
+    }
+
+    private static String playerMessage(Context context) {
+        StringBuilder sb = new StringBuilder("__bvp_cfg_v3:");
+        sb.append(MorphePrefs.isVideoPlayerEnabled(context) ? "1" : "0");
+        sb.append(MorphePrefs.isVideoFloatingBarEnabled(context) ? "1" : "0");
+        sb.append(MorphePrefs.isVideoLongPressSpeedEnabled(context) ? "1" : "0");
+        sb.append(MorphePrefs.isVideoDoubleTapSeekEnabled(context) ? "1" : "0");
+        sb.append(MorphePrefs.isVideoFitToScreenEnabled(context) ? "1" : "0");
+        return sb.toString();
+    }
+
+    private static boolean flag(Object target, String methodName) {
+        try {
+            return Boolean.TRUE.equals(target.getClass().getMethod(methodName).invoke(target));
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static void syncVisibleTab() {
+        Activity activity = sCurrentActivity.get();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || VIDEO_PAGES.isEmpty()) {
+            return;
+        }
+        for (Object tab : new java.util.ArrayList<>(TABS.keySet())) {
+            WeakReference<Object> wcRef = TABS.get(tab);
+            Object wc = wcRef != null ? wcRef.get() : null;
+            if (wc == null) continue;
+            try {
+                if (flag(tab, "isHidden")
+                        || flag(tab, "isDestroyed")
+                        || flag(tab, "isClosing")
+                        || !flag(tab, "isInitialized")
+                        || flag(tab, "isFrozen")
+                        || flag(tab, "isNativePage")) {
+                    continue;
+                }
+                Object currentWc = tab.getClass().getMethod("getWebContents").invoke(tab);
+                if (wc != currentWc || flag(wc, "isDestroyed")) {
+                    continue;
+                }
+                java.lang.reflect.Method post = wc.getClass().getMethod("morphePostPlayerConfig", String.class);
+                post.invoke(wc, playerMessage(activity));
+                return;
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+            }
+        }
+    }
+
+    /** Schedules a debounced config post to the active visible video tab (no script eval). */
+    public static void pushConfigToActiveTab(Activity activity) {
+        if (sCurrentActivity.get() == null || VIDEO_PAGES.isEmpty()) return;
+        if (!MAIN.hasCallbacks(SYNC)) {
+            MAIN.postDelayed(SYNC, 50L);
         }
     }
 
@@ -183,11 +198,9 @@ public final class VideoGestures {
             MorphePrefs.init(activity);
             registerCallbacksOnce(activity.getApplication());
             sCurrentActivity = new WeakReference<>(activity);
-            MAIN.post(() -> pushConfigToActiveTab(activity));
-            if (hasAnyFullscreen() && MorphePrefs.isVideoGesturesEnabled(activity)) {
+            pushConfigToActiveTab(activity);
+            if (hasAnyFullscreen()) {
                 MAIN.post(() -> attachOverlayIfNeeded(activity));
-            } else if (!MorphePrefs.isVideoGesturesEnabled(activity)) {
-                MAIN.post(VideoGestures::detachOverlay);
             }
         } catch (Throwable t) {
             Log.w(TAG, "onActivityResumed failed", t);
@@ -198,6 +211,8 @@ public final class VideoGestures {
     public static void onActivityPaused(Activity activity) {
         try {
             if (activity == null || sCurrentActivity.get() == activity || sOverlayOwner.get() == activity) {
+                sCurrentActivity.clear();
+                MAIN.removeCallbacks(SYNC);
                 clearFullscreenAndDetach();
             }
         } catch (Throwable t) {
@@ -257,6 +272,7 @@ public final class VideoGestures {
     public static void videoFullscreen(Object observer, boolean active) {
         try {
             if (active) {
+                markVideoPage(observer);
                 sFullscreenVideo = new WeakReference<>(observer);
                 Log.i(TAG, "videoFullscreen=true");
                 MAIN.post(() -> {
@@ -280,11 +296,7 @@ public final class VideoGestures {
     /** Backup hook from {@code WebContentsObserverProxy.webContentsDestroyed()V}. */
     public static void observerDestroy(Object observer) {
         try {
-            if (observer != null) {
-                synchronized (sObserverWebContents) {
-                    sObserverWebContents.remove(observer);
-                }
-            }
+            documentGone(observer);
             boolean changed = false;
             if (sFullscreenObserver.get() == observer) {
                 sFullscreenObserver.clear();
@@ -350,7 +362,8 @@ public final class VideoGestures {
                     detachOverlay();
                 }
                 if (sCurrentActivity.get() == a) {
-                    sCurrentActivity = new WeakReference<>(null);
+                    sCurrentActivity.clear();
+                    MAIN.removeCallbacks(SYNC);
                 }
             }
         });

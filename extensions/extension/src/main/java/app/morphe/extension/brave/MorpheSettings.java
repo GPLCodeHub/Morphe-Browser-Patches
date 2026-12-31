@@ -693,7 +693,7 @@ public final class MorpheSettings {
                     0, 7,
                     ICON_VIDEO,
                     "Enhanced Video Player",
-                    "Master switch for bar, controls & gestures",
+                    "Controls, bar and gestures",
                     vpMasterOn,
                     checked -> {
                         MorphePrefs.setBool(activity, MorphePrefs.KEY_VP_ENABLED, checked);
@@ -710,19 +710,19 @@ public final class MorpheSettings {
                     "Floating Player bar", "Show inline controls on videos",
                     MorphePrefs.KEY_VP_FLOATING_BAR, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
             addVideoSubRow(activity, group, density, p, 2, 7, ICON_GESTURE,
-                    "Brightness & volume gestures", "Swipe left/right in fullscreen",
+                    "Brightness & volume gestures", "Swipe up or down in fullscreen",
                     MorphePrefs.KEY_VP_GESTURES, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
             addVideoSubRow(activity, group, density, p, 3, 7, ICON_BOLT,
-                    "Long-press 2× speed", "Hold video to speed up playback",
+                    "Long-press 2× speed", "Hold to speed up playback",
                     MorphePrefs.KEY_VP_LONG_PRESS_SPEED, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
             addVideoSubRow(activity, group, density, p, 4, 7, ICON_SEEK,
                     "Double-tap seek (±10s)", "Tap left or right side to skip",
                     MorphePrefs.KEY_VP_DOUBLE_TAP_SEEK, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
             addVideoSubRow(activity, group, density, p, 5, 7, ICON_FIT,
-                    "Default fit to screen", "Auto object-fit contain in fullscreen",
+                    "Default fit to screen", "Fit video in fullscreen",
                     MorphePrefs.KEY_VP_FIT_TO_SCREEN, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
             addVideoSubRow(activity, group, density, p, 6, 7, ICON_HINT,
-                    "Hide exit fullscreen hint", "Suppress Chromium exit bubble",
+                    "Hide exit fullscreen hint", "Hide the hint when entering fullscreen",
                     MorphePrefs.KEY_VP_HIDE_EXIT_BUBBLE, vpMasterOn, subRows, subSwitches, refreshers, syncJs);
         }
 
@@ -1526,7 +1526,93 @@ public final class MorpheSettings {
             this.switchOffThumb = switchOffThumb;
         }
 
-        static Palette from(Context ctx) {
+        static Palette from(Activity activity) {
+            Palette base = defaults(activity);
+            if (activity == null) return base;
+            try {
+                View content = activity.findViewById(android.R.id.content);
+                if (!(content instanceof ViewGroup)) return base;
+                View list = findSettingsListView(activity, (ViewGroup) content);
+                if (!(list instanceof ViewGroup)) return base;
+
+                int bg = base.background;
+                int cardBg = base.cardBg;
+                int textPrimary = base.textPrimary;
+                int textSecondary = base.textSecondary;
+                int sectionHeader = base.sectionHeader;
+                int accent = base.accent;
+
+                for (View cur = list; cur != null; ) {
+                    int c = surface(cur.getBackground());
+                    if (Color.alpha(c) == 255) {
+                        boolean cDark = Color.luminance(c) < 0.5f;
+                        if (cDark == base.isDark) {
+                            bg = c;
+                            break;
+                        }
+                    }
+                    cur = cur.getParent() instanceof View ? (View) cur.getParent() : null;
+                }
+
+                ViewGroup vg = (ViewGroup) list;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    View row = vg.getChildAt(i);
+                    if (row.getVisibility() != View.VISIBLE || !row.isEnabled()) continue;
+                    View title = row.findViewById(android.R.id.title);
+                    View icon = row.findViewById(android.R.id.icon);
+                    if (!(title instanceof TextView)) continue;
+                    textPrimary = ((TextView) title).getCurrentTextColor();
+                    if (icon != null && icon.getVisibility() == View.VISIBLE) {
+                        View summary = row.findViewById(android.R.id.summary);
+                        if (summary instanceof TextView) {
+                            textSecondary = ((TextView) summary).getCurrentTextColor();
+                        }
+                        if (icon instanceof android.widget.ImageView) {
+                            ColorStateList tint = ((android.widget.ImageView) icon).getImageTintList();
+                            if (tint != null) {
+                                accent = tint.getDefaultColor();
+                            }
+                        }
+                        int rc = surface(row.getBackground());
+                        if (Color.alpha(rc) == 255 && rc != bg) {
+                            boolean rcDark = Color.luminance(rc) < 0.5f;
+                            if (rcDark == base.isDark) {
+                                cardBg = rc;
+                            }
+                        }
+                        break;
+                    }
+                }
+                return new Palette(
+                        base.isDark, bg, cardBg, textPrimary, textSecondary, sectionHeader,
+                        accent, base.onAccent, base.ripple, base.rippleOnAccent,
+                        base.bannerBg, base.accentSoftBorder, base.badgeBg,
+                        base.switchOffTrack, base.switchOffOutline, base.switchOffThumb);
+            } catch (Throwable ignored) {
+                return base;
+            }
+        }
+
+        private static int surface(android.graphics.drawable.Drawable d) {
+            if (d == null) return 0;
+            if (d instanceof android.graphics.drawable.ColorDrawable) {
+                return ((android.graphics.drawable.ColorDrawable) d).getColor();
+            }
+            if (d instanceof GradientDrawable) {
+                ColorStateList csl = ((GradientDrawable) d).getColor();
+                return csl != null ? csl.getDefaultColor() : 0;
+            }
+            if (d instanceof android.graphics.drawable.LayerDrawable) {
+                android.graphics.drawable.LayerDrawable ld = (android.graphics.drawable.LayerDrawable) d;
+                for (int i = ld.getNumberOfLayers() - 1; i >= 0; i--) {
+                    int c = surface(ld.getDrawable(i));
+                    if (Color.alpha(c) == 255) return c;
+                }
+            }
+            return 0;
+        }
+
+        static Palette defaults(Context ctx) {
             int night = ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
             boolean dark = night == Configuration.UI_MODE_NIGHT_YES;
             boolean amoled = dark && MorphePrefs.isPatchInstalled(ctx, MorphePrefs.PATCH_AMOLED_THEME);
