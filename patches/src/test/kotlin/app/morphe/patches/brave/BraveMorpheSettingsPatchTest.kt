@@ -25,8 +25,9 @@ class BraveMorpheSettingsPatchTest {
             ?: error("Missing $VIDEO_PLAYER_SCRIPT_RESOURCE")
         val text = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         assertTrue(text.contains("__bvp_sync"))
-        assertTrue(text.contains("bvpCfg"))
-        assertTrue(text.contains("bvp-cfg"))
+        assertTrue(text.contains("__bvp_cfg_v3:"))
+        assertTrue(text.contains("bvpConfigV1"))
+        assertTrue(text.contains("__bvp_request_v1"))
         assertTrue(text.contains("cfg.floatingBar"))
         assertTrue(text.contains("cfg.longPressSpeed"))
         assertTrue(text.contains("cfg.doubleTapSeek"))
