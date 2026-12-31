@@ -1,3 +1,9 @@
+## [1.1.0-dev.5](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.4...v1.1.0-dev.5) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **brave:** inject R8-proof morpheEvalJs bridge for live video-player toggles ([5a1a9c0](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/5a1a9c0f714d35a1bded6b76299ff849d8712517))
+
 ## [1.1.0-dev.4](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.3...v1.1.0-dev.4) (2026-12-31)
 
 ### 🐛 Bug Fixes
