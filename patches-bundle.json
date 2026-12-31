@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-31T09:35:32",
-  "description": "## [1.1.0-dev.1](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.0.2...v1.1.0-dev.1) (2026-12-31)\n\n### ✨ New Features\n\n* **brave:** add Brave Extensions toolbar button patch and pin first ([67b7bc2](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/67b7bc2f2825b35216680c981bfb5453d8128749))",
-  "download_url": "https://github.com/GPLCodeHub/Morphe-Browser-Patches/releases/download/v1.1.0-dev.1/patches-1.1.0-dev.1.mpp",
+  "created_at": "2026-12-31T09:57:40",
+  "description": "## [1.1.0-dev.2](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.1...v1.1.0-dev.2) (2026-12-31)\n\n### ✨ New Features\n\n* **brave:** add Morphe Patches Settings page with live patch & feature toggles ([08ce7fe](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/08ce7fe53e4846da19cc2201dd714657f77c89c4))",
+  "download_url": "https://github.com/GPLCodeHub/Morphe-Browser-Patches/releases/download/v1.1.0-dev.2/patches-1.1.0-dev.2.mpp",
   "signature_download_url": "",
-  "version": "1.1.0-dev.1"
+  "version": "1.1.0-dev.2"
 }

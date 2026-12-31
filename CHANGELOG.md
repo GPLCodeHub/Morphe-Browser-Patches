@@ -1,3 +1,9 @@
+## [1.1.0-dev.2](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.1...v1.1.0-dev.2) (2026-12-31)
+
+### ✨ New Features
+
+* **brave:** add Morphe Patches Settings page with live patch & feature toggles ([08ce7fe](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/08ce7fe53e4846da19cc2201dd714657f77c89c4))
+
 ## [1.1.0-dev.1](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.0.2...v1.1.0-dev.1) (2026-12-31)
 
 ### ✨ New Features
