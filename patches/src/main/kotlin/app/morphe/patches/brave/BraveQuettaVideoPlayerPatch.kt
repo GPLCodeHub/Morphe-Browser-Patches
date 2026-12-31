@@ -512,7 +512,6 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
             else -> anchorWc ?: exactWc ?: ifaceWc?.takeIf { !AccessFlags.INTERFACE.isSet(it.accessFlags) }
         }
 
-        var wcRegistered = 0
         var jsBridgeInfo = "false(noWc)"
         if (wcClass != null && !AccessFlags.INTERFACE.isSet(wcClass.accessFlags)) {
             val wcType = wcClass.type
