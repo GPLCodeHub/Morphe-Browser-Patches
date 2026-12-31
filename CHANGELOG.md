@@ -1,3 +1,9 @@
+## [1.1.0-dev.4](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.3...v1.1.0-dev.4) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **brave:** inject Morphe Patches Settings card via BraveSettingsActivity views (R8-proof) ([06b7061](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/06b70615039b51f7e7fdc9dcfba094556b1bb276))
+
 ## [1.1.0-dev.3](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.2...v1.1.0-dev.3) (2026-12-31)
 
 ### 🐛 Bug Fixes
