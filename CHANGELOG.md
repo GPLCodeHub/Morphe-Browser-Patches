@@ -1,3 +1,9 @@
+## [1.1.0-dev.8](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.7...v1.1.0-dev.8) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **brave:** merge Codex postMessage live video settings, dynamic Palette, and async startup callback ([bed6041](https://github.com/GPLCodeHub/Morphe-Browser-Patches/commit/bed60414649201b6921bd6a42665dbcdd35e6f18))
+
 ## [1.1.0-dev.7](https://github.com/GPLCodeHub/Morphe-Browser-Patches/compare/v1.1.0-dev.6...v1.1.0-dev.7) (2026-12-31)
 
 ### 🐛 Bug Fixes
