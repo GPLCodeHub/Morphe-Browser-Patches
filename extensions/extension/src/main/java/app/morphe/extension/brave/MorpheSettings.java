@@ -311,11 +311,13 @@ public final class MorpheSettings {
 
         Object saved = listView.getTag(PADDING_TAG_ID);
         int origTop = saved instanceof Integer ? (Integer) saved : listView.getPaddingTop();
-        if (!(saved instanceof Integer)) {
+        boolean firstApply = !(saved instanceof Integer);
+        if (firstApply) {
             listView.setTag(PADDING_TAG_ID, origTop);
         }
         int desiredTop = origTop + measured;
-        if (listView.getPaddingTop() != desiredTop) {
+        boolean paddingChanged = listView.getPaddingTop() != desiredTop;
+        if (paddingChanged) {
             listView.setPadding(
                     listView.getPaddingLeft(),
                     desiredTop,
@@ -324,6 +326,37 @@ public final class MorpheSettings {
         }
         if (listView instanceof ViewGroup) {
             ((ViewGroup) listView).setClipToPadding(false);
+        }
+        if (firstApply || paddingChanged) {
+            final int scrollDelta = -measured;
+            // Shift RecyclerView down immediately so item 0 sits below our card on launch.
+            try {
+                listView.scrollBy(0, scrollDelta);
+            } catch (Throwable ignored) {
+            }
+            listView.post(() -> {
+                Activity hostActivity = card.getContext() instanceof Activity
+                        ? (Activity) card.getContext()
+                        : (listView.getContext() instanceof Activity ? (Activity) listView.getContext() : null);
+                try {
+                    if (listView.getTag(PADDING_TAG_ID) != null
+                            && listView instanceof ViewGroup
+                            && ((ViewGroup) listView).getChildCount() > 0) {
+                        View firstChild = ((ViewGroup) listView).getChildAt(0);
+                        if (firstChild != null && firstChild.getTop() < desiredTop) {
+                            boolean looksLikeTopItem = (hostActivity != null && isFirstSettingsItem(hostActivity, firstChild))
+                                    || (firstApply && firstChild.getTop() >= origTop - 4);
+                            if (looksLikeTopItem) {
+                                listView.scrollBy(0, firstChild.getTop() - desiredTop);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (hostActivity != null) {
+                    syncOverlayScroll(hostActivity);
+                }
+            });
         }
     }
 
