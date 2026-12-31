@@ -67,41 +67,80 @@ public final class VideoGestures {
     private static volatile GestureOverlayView sOverlay;
     private static volatile WeakReference<Activity> sOverlayOwner = new WeakReference<>(null);
 
+    private static final java.util.Map<Object, WeakReference<Object>> sObserverWebContents =
+            new java.util.WeakHashMap<>();
+    private static volatile java.lang.reflect.Method sCachedEvalMethod;
+    private static volatile Class<?> sCachedEvalClass;
+
     private VideoGestures() {}
+
+    /** Hooked from {@code WebContentsObserverProxy.<init>(WebContents)} right before return. */
+    public static void registerWebContents(Object observer, Object webContents) {
+        if (observer == null || webContents == null) return;
+        try {
+            synchronized (sObserverWebContents) {
+                sObserverWebContents.put(observer, new WeakReference<>(webContents));
+            }
+            MAIN.post(() -> invokeMorpheEvalJs(webContents, buildConfigJs(MorphePrefs.getAppContext())));
+        } catch (Throwable ignored) {
+        }
+    }
 
     /** Returns true when the ExclusiveAccessBubble fullscreen exit hint should be suppressed. */
     public static boolean shouldHideExitBubble() {
         return MorphePrefs.isVideoExitBubbleHidden();
     }
 
-    /** Pushes the latest MorphePrefs video-player toggle JSON to the active tab (fail-soft). */
-    public static void pushConfigToActiveTab(Activity activity) {
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        final String json = MorphePrefs.getVideoPlayerConfigJson(activity);
-        final String js = "(function(){try{var c=" + json
+    private static String buildConfigJs(Context context) {
+        String json = MorphePrefs.getVideoPlayerConfigJson(context);
+        return "(function(){try{var c=" + json
                 + ";document.documentElement.dataset.bvpCfg=JSON.stringify(c);"
-                + "document.dispatchEvent(new CustomEvent('bvp-cfg',{detail:c}));}catch(e){}})();";
-        Runnable task = () -> {
-            try {
-                Object tab = null;
+                + "document.dispatchEvent(new Event('bvp-cfg'));}catch(e){}})();";
+    }
+
+    private static void invokeMorpheEvalJs(Object webContents, String js) {
+        if (webContents == null || js == null) return;
+        try {
+            Class<?> cls = webContents.getClass();
+            java.lang.reflect.Method m = sCachedEvalMethod;
+            if (m == null || sCachedEvalClass != cls) {
                 try {
-                    tab = activity.getClass().getMethod("getActivityTab").invoke(activity);
-                } catch (Throwable ignored) {
-                }
-                if (tab == null) return;
-                Object webContents = tab.getClass().getMethod("getWebContents").invoke(tab);
-                if (webContents == null) return;
-                for (java.lang.reflect.Method m : webContents.getClass().getMethods()) {
-                    if ("evaluateJavaScript".equals(m.getName())) {
-                        Class<?>[] params = m.getParameterTypes();
-                        if (params.length == 2 && params[0] == String.class) {
-                            m.invoke(webContents, js, null);
+                    m = cls.getMethod("morpheEvalJs", String.class);
+                } catch (NoSuchMethodException ignored) {
+                    // Fallback if morpheEvalJs wasn't injected on this class.
+                    for (java.lang.reflect.Method cand : cls.getMethods()) {
+                        if ("evaluateJavaScript".equals(cand.getName())
+                                && cand.getParameterTypes().length == 2
+                                && cand.getParameterTypes()[0] == String.class) {
+                            cand.invoke(webContents, js, null);
                             return;
                         }
                     }
+                    return;
                 }
-            } catch (Throwable ignored) {
-                // Fail-soft across obfuscated or changing Chromium builds.
+                sCachedEvalClass = cls;
+                sCachedEvalMethod = m;
+            }
+            m.invoke(webContents, js);
+        } catch (Throwable ignored) {
+            // Fail-soft across destroyed or transitional WebContents instances.
+        }
+    }
+
+    /** Pushes the latest MorphePrefs video-player toggle JSON to all registered tabs (fail-soft). */
+    public static void pushConfigToActiveTab(Activity activity) {
+        final Context ctx = activity != null ? activity : MorphePrefs.getAppContext();
+        final String js = buildConfigJs(ctx);
+        Runnable task = () -> {
+            java.util.List<Object> targets = new java.util.ArrayList<>();
+            synchronized (sObserverWebContents) {
+                for (WeakReference<Object> ref : sObserverWebContents.values()) {
+                    Object wc = ref != null ? ref.get() : null;
+                    if (wc != null) targets.add(wc);
+                }
+            }
+            for (Object wc : targets) {
+                invokeMorpheEvalJs(wc, js);
             }
         };
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -235,6 +274,11 @@ public final class VideoGestures {
     /** Backup hook from {@code WebContentsObserverProxy.webContentsDestroyed()V}. */
     public static void observerDestroy(Object observer) {
         try {
+            if (observer != null) {
+                synchronized (sObserverWebContents) {
+                    sObserverWebContents.remove(observer);
+                }
+            }
             boolean changed = false;
             if (sFullscreenObserver.get() == observer) {
                 sFullscreenObserver.clear();

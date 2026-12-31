@@ -37,6 +37,8 @@
         if (!cfg.enabled && player) {
             player.dispose();
             player = null;
+        } else if (!cfg.floatingBar && player && !player.busy()) {
+            player.dismissInline();
         }
     }
     function readCfg() {
@@ -50,10 +52,7 @@
     }
     readCfg();
     requestCfgSync();
-    document.addEventListener('bvp-cfg', e => {
-        if (e?.detail) applyCfg(e.detail);
-        else readCfg();
-    });
+    document.addEventListener('bvp-cfg', readCfg);
 
     function select(video) {
         if (player?.video !== video) {

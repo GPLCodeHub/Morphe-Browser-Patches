@@ -363,10 +363,27 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
             consoleHooks++
         }
 
-        // 4. Optional fail-soft backup hooks on WebContentsObserverProxy.
+        // 4. Optional fail-soft backup hooks + WebContents registration on WebContentsObserverProxy.
         var observerHooks = 0
+        var jsBridgeInjected = false
         classesByType[WEB_CONTENTS_OBSERVER_PROXY_CLASS]?.let { observerClass ->
             val mutableObserver = mutableClassDefBy(observerClass)
+            mutableObserver.methods.firstOrNull {
+                it.name == "<init>" &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0].toString().startsWith("L") &&
+                    it.implementation != null
+            }?.let { ctor ->
+                val insns = ctor.implementation!!.instructions.toList()
+                val retIdx = insns.indexOfLast { it.opcode == Opcode.RETURN_VOID }
+                if (retIdx >= 0) {
+                    ctor.addInstructions(
+                        retIdx,
+                        "invoke-static/range {p0 .. p1}, $VIDEO_GESTURES_CLASS->registerWebContents(Ljava/lang/Object;Ljava/lang/Object;)V",
+                    )
+                    observerHooks++
+                }
+            }
             mutableObserver.methods.firstOrNull {
                 it.name == "didToggleFullscreenModeForTab" &&
                     it.parameterTypes.map { p -> p.toString() } == listOf("Z", "Z") &&
@@ -405,8 +422,74 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
             }
         }
 
+        // 4b. Inject R8-proof morpheEvalJs(String)V on WebContentsImpl delegating to evaluateJavaScript.
+        val webContentsImplType = "Lorg/chromium/content/browser/webcontents/WebContentsImpl;"
+        classesByType[webContentsImplType]?.let { wcClass ->
+            fun isStringVoidCallbackInterface(type: String): Boolean {
+                val iface = classesByType[type] ?: return false
+                if (!AccessFlags.INTERFACE.isSet(iface.accessFlags)) return false
+                val methods = iface.methods.toList()
+                return methods.size == 1 &&
+                    methods[0].returnType == "V" &&
+                    methods[0].parameterTypes.map { it.toString() } == listOf("Ljava/lang/String;")
+            }
+
+            val evalCandidates = wcClass.methods.filter { m ->
+                !AccessFlags.STATIC.isSet(m.accessFlags) &&
+                    !AccessFlags.ABSTRACT.isSet(m.accessFlags) &&
+                    m.returnType == "V" &&
+                    m.parameterTypes.size == 2 &&
+                    m.parameterTypes[0].toString() == "Ljava/lang/String;" &&
+                    m.parameterTypes[1].toString().startsWith("L") &&
+                    isStringVoidCallbackInterface(m.parameterTypes[1].toString())
+            }
+            val evalMethod = evalCandidates.firstOrNull { it.name == "evaluateJavaScript" }
+                ?: evalCandidates.firstOrNull { m ->
+                    !m.name.contains("ForTests") &&
+                        m.implementation != null &&
+                        m.implementation!!.instructions.none { it.opcode == Opcode.THROW }
+                }
+                ?: evalCandidates.firstOrNull { !it.name.contains("ForTests") && it.implementation != null }
+                ?: evalCandidates.firstOrNull()
+            if (evalMethod != null) {
+                val mutableWc = mutableClassDefBy(wcClass)
+                if (mutableWc.methods.none { it.name == "morpheEvalJs" }) {
+                    val cbType = evalMethod.parameterTypes[1].toString()
+                    val helper = app.morphe.patcher.util.proxy.mutableTypes.MutableMethod(
+                        com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
+                            webContentsImplType,
+                            "morpheEvalJs",
+                            listOf(
+                                com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter(
+                                    "Ljava/lang/String;",
+                                    null,
+                                    null,
+                                ),
+                            ),
+                            "V",
+                            AccessFlags.PUBLIC.value,
+                            emptySet(),
+                            emptySet(),
+                            com.android.tools.smali.dexlib2.builder.MutableMethodImplementation(3),
+                        ),
+                    )
+                    helper.addInstructions(
+                        0,
+                        """
+                            const/4 v0, 0x0
+                            invoke-virtual {p0, p1, v0}, $webContentsImplType->${evalMethod.name}(Ljava/lang/String;$cbType)V
+                            return-void
+                        """.trimIndent(),
+                    )
+                    mutableWc.methods.add(helper)
+                    jsBridgeInjected = true
+                }
+            }
+        }
+
         // 5. Optional fail-soft suppression of Chromium's "Drag from top... to exit full screen" bubble.
         var bubbleHooks = 0
+        var bubbleGuarded = 0
         classesByType["Lorg/chromium/chrome/browser/ui/ExclusiveAccessBubble;"]?.let { bubbleClass ->
             val mutableBubble = mutableClassDefBy(bubbleClass)
             fun installBubbleGuard(m: app.morphe.patcher.util.proxy.mutableTypes.MutableMethod) {
@@ -428,6 +511,7 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
                             nop
                         """.trimIndent(),
                     )
+                    bubbleGuarded++
                 } else {
                     m.addInstructions(0, "return-void")
                 }
@@ -452,7 +536,8 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
             "[Quetta Video Player] Merged pak player + native gestures: " +
                 "resume=${resumeOwner.type}@$resumeInsertAt, pause=${pauseOwner.type}, " +
                 "delegateFullscreen=$delegateHooks, consoleMenuSync=$consoleHooks, " +
-                "observerBackups=$observerHooks, suppressedExitBubble=$bubbleHooks",
+                "observerBackups=$observerHooks, jsBridge=$jsBridgeInjected, " +
+                "suppressedExitBubble=$bubbleHooks(guarded=$bubbleGuarded)",
         )
     }
 }
