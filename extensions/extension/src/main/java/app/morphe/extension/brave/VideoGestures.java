@@ -74,6 +74,11 @@ public final class VideoGestures {
 
     private VideoGestures() {}
 
+    /** Hooked from {@code WebContentsImpl.<init>} right before return. */
+    public static void registerWebContentsSelf(Object webContents) {
+        registerWebContents(webContents, webContents);
+    }
+
     /** Hooked from {@code WebContentsObserverProxy.<init>(WebContents)} right before return. */
     public static void registerWebContents(Object observer, Object webContents) {
         if (observer == null || webContents == null) return;
@@ -132,7 +137,8 @@ public final class VideoGestures {
         final Context ctx = activity != null ? activity : MorphePrefs.getAppContext();
         final String js = buildConfigJs(ctx);
         Runnable task = () -> {
-            java.util.List<Object> targets = new java.util.ArrayList<>();
+            java.util.Set<Object> targets = java.util.Collections.newSetFromMap(
+                    new java.util.IdentityHashMap<>());
             synchronized (sObserverWebContents) {
                 for (WeakReference<Object> ref : sObserverWebContents.values()) {
                     Object wc = ref != null ? ref.get() : null;

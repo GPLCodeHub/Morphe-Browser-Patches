@@ -365,25 +365,9 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
 
         // 4. Optional fail-soft backup hooks + WebContents registration on WebContentsObserverProxy.
         var observerHooks = 0
-        var jsBridgeInjected = false
+        var wcRegistered = 0
         classesByType[WEB_CONTENTS_OBSERVER_PROXY_CLASS]?.let { observerClass ->
             val mutableObserver = mutableClassDefBy(observerClass)
-            mutableObserver.methods.firstOrNull {
-                it.name == "<init>" &&
-                    it.parameterTypes.size == 1 &&
-                    it.parameterTypes[0].toString().startsWith("L") &&
-                    it.implementation != null
-            }?.let { ctor ->
-                val insns = ctor.implementation!!.instructions.toList()
-                val retIdx = insns.indexOfLast { it.opcode == Opcode.RETURN_VOID }
-                if (retIdx >= 0) {
-                    ctor.addInstructions(
-                        retIdx,
-                        "invoke-static/range {p0 .. p1}, $VIDEO_GESTURES_CLASS->registerWebContents(Ljava/lang/Object;Ljava/lang/Object;)V",
-                    )
-                    observerHooks++
-                }
-            }
             mutableObserver.methods.firstOrNull {
                 it.name == "didToggleFullscreenModeForTab" &&
                     it.parameterTypes.map { p -> p.toString() } == listOf("Z", "Z") &&
@@ -422,42 +406,101 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
             }
         }
 
-        // 4b. Inject R8-proof morpheEvalJs(String)V on WebContentsImpl delegating to evaluateJavaScript.
-        val webContentsImplType = "Lorg/chromium/content/browser/webcontents/WebContentsImpl;"
-        classesByType[webContentsImplType]?.let { wcClass ->
-            fun isStringVoidCallbackInterface(type: String): Boolean {
+        // 4b. R8-proof WebContentsImpl discovery + self-registration + morpheEvalJs(String)V bridge.
+        fun containsStringLiteral(cls: ClassDef, needle: String): Boolean =
+            cls.methods.any { m ->
+                m.implementation?.instructions?.any { insn ->
+                    (insn.opcode == Opcode.CONST_STRING || insn.opcode == Opcode.CONST_STRING_JUMBO) &&
+                        ((insn as? ReferenceInstruction)?.reference as? com.android.tools.smali.dexlib2.iface.reference.StringReference)?.string == needle
+                } == true
+            }
+
+        val wcAnchors = listOf(
+            "Attempting to destroy WebContents on non-UI thread",
+            "Port is already closed or transferred",
+            "Port is already started",
+            "UserDataHost can't be found",
+        )
+        val wcClass = classesByType["Lorg/chromium/content/browser/webcontents/WebContentsImpl;"]
+            ?: classesByType.values.firstOrNull { cls -> wcAnchors.any { containsStringLiteral(cls, it) } }
+            ?: classesByType.values.firstOrNull { cls ->
+                cls.interfaces.contains("Lorg/chromium/content_public/browser/WebContents;")
+            }
+
+        var jsBridgeInfo = "false(noWc)"
+        if (wcClass != null) {
+            val wcType = wcClass.type
+            val mutableWc = mutableClassDefBy(wcClass)
+
+            // Register every live WebContentsImpl instance directly from its constructor(s).
+            mutableWc.methods.filter { it.name == "<init>" && it.implementation != null }.forEach { ctor ->
+                val insns = ctor.implementation!!.instructions.toList()
+                val retIdx = insns.indexOfLast { it.opcode == Opcode.RETURN_VOID }
+                if (retIdx >= 0) {
+                    ctor.addInstructions(
+                        retIdx,
+                        "invoke-static/range {p0 .. p0}, $VIDEO_GESTURES_CLASS->registerWebContentsSelf(Ljava/lang/Object;)V",
+                    )
+                    wcRegistered++
+                }
+            }
+
+            fun callsNativeEval(m: com.android.tools.smali.dexlib2.iface.Method, cbType: String): Boolean =
+                m.implementation?.instructions?.any { insn ->
+                    val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: return@any false
+                    val params = ref.parameterTypes.map { it.toString() }
+                    ref.returnType == "V" &&
+                        params.size == 3 &&
+                        params[0] == "J" &&
+                        params[1] == "Ljava/lang/String;" &&
+                        params[2] == cbType
+                } == true
+
+            fun isSingleMethodCallback(type: String): Boolean {
                 val iface = classesByType[type] ?: return false
                 if (!AccessFlags.INTERFACE.isSet(iface.accessFlags)) return false
                 val methods = iface.methods.toList()
-                return methods.size == 1 &&
-                    methods[0].returnType == "V" &&
-                    methods[0].parameterTypes.map { it.toString() } == listOf("Ljava/lang/String;")
+                if (methods.size != 1 || methods[0].returnType != "V") return false
+                val p = methods[0].parameterTypes.map { it.toString() }
+                return p == listOf("Ljava/lang/String;") || p == listOf("Ljava/lang/Object;")
             }
 
-            val evalCandidates = wcClass.methods.filter { m ->
+            val twoParamCandidates = wcClass.methods.filter { m ->
                 !AccessFlags.STATIC.isSet(m.accessFlags) &&
                     !AccessFlags.ABSTRACT.isSet(m.accessFlags) &&
                     m.returnType == "V" &&
                     m.parameterTypes.size == 2 &&
                     m.parameterTypes[0].toString() == "Ljava/lang/String;" &&
                     m.parameterTypes[1].toString().startsWith("L") &&
-                    isStringVoidCallbackInterface(m.parameterTypes[1].toString())
+                    m.implementation != null
             }
-            val evalMethod = evalCandidates.firstOrNull { it.name == "evaluateJavaScript" }
-                ?: evalCandidates.firstOrNull { m ->
-                    !m.name.contains("ForTests") &&
-                        m.implementation != null &&
+
+            val evalMethod = twoParamCandidates.firstOrNull { it.name == "evaluateJavaScript" }
+                ?: twoParamCandidates.firstOrNull { m ->
+                    val cb = m.parameterTypes[1].toString()
+                    isSingleMethodCallback(cb) && callsNativeEval(m, cb) &&
                         m.implementation!!.instructions.none { it.opcode == Opcode.THROW }
                 }
-                ?: evalCandidates.firstOrNull { !it.name.contains("ForTests") && it.implementation != null }
-                ?: evalCandidates.firstOrNull()
+                ?: twoParamCandidates.firstOrNull { m ->
+                    val cb = m.parameterTypes[1].toString()
+                    callsNativeEval(m, cb) &&
+                        m.implementation!!.instructions.none { it.opcode == Opcode.THROW }
+                }
+                ?: twoParamCandidates.firstOrNull { m ->
+                    callsNativeEval(m, m.parameterTypes[1].toString())
+                }
+                ?: twoParamCandidates.firstOrNull { m ->
+                    isSingleMethodCallback(m.parameterTypes[1].toString()) &&
+                        !m.name.contains("ForTests") &&
+                        m.implementation!!.instructions.none { it.opcode == Opcode.THROW }
+                }
+
             if (evalMethod != null) {
-                val mutableWc = mutableClassDefBy(wcClass)
                 if (mutableWc.methods.none { it.name == "morpheEvalJs" }) {
                     val cbType = evalMethod.parameterTypes[1].toString()
                     val helper = app.morphe.patcher.util.proxy.mutableTypes.MutableMethod(
                         com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
-                            webContentsImplType,
+                            wcType,
                             "morpheEvalJs",
                             listOf(
                                 com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter(
@@ -477,12 +520,42 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
                         0,
                         """
                             const/4 v0, 0x0
-                            invoke-virtual {p0, p1, v0}, $webContentsImplType->${evalMethod.name}(Ljava/lang/String;$cbType)V
+                            invoke-virtual {p0, p1, v0}, $wcType->${evalMethod.name}(Ljava/lang/String;$cbType)V
                             return-void
                         """.trimIndent(),
                     )
                     mutableWc.methods.add(helper)
-                    jsBridgeInjected = true
+                }
+                jsBridgeInfo = "true($wcType->${evalMethod.name}(String,${evalMethod.parameterTypes[1]})V)"
+            } else {
+                val sigs = twoParamCandidates.joinToString(",") { "${it.name}(${it.parameterTypes.joinToString("")})" }
+                jsBridgeInfo = "false(wc=$wcType,cands=[$sigs])"
+            }
+        }
+
+        // Also hook WebContentsObserverProxy.<init> if present with any parameter matching wcClass.
+        classesByType[WEB_CONTENTS_OBSERVER_PROXY_CLASS]?.let { observerClass ->
+            val mutableObserver = mutableClassDefBy(observerClass)
+            val ctors = mutableObserver.methods.filter { it.name == "<init>" && it.implementation != null }
+            for (ctor in ctors) {
+                val params = ctor.parameterTypes.map { it.toString() }
+                val matchIdx = if (params.size == 1 && params[0].startsWith("L")) {
+                    0
+                } else if (wcClass != null) {
+                    params.indexOfFirst { it == wcClass.type || it == "Lorg/chromium/content_public/browser/WebContents;" }
+                } else {
+                    -1
+                }
+                if (matchIdx == 0) {
+                    val insns = ctor.implementation!!.instructions.toList()
+                    val retIdx = insns.indexOfLast { it.opcode == Opcode.RETURN_VOID }
+                    if (retIdx >= 0) {
+                        ctor.addInstructions(
+                            retIdx,
+                            "invoke-static/range {p0 .. p1}, $VIDEO_GESTURES_CLASS->registerWebContents(Ljava/lang/Object;Ljava/lang/Object;)V",
+                        )
+                        wcRegistered++
+                    }
                 }
             }
         }
@@ -536,7 +609,7 @@ val braveQuettaVideoPlayerPatch: BytecodePatch = bytecodePatch(
             "[Quetta Video Player] Merged pak player + native gestures: " +
                 "resume=${resumeOwner.type}@$resumeInsertAt, pause=${pauseOwner.type}, " +
                 "delegateFullscreen=$delegateHooks, consoleMenuSync=$consoleHooks, " +
-                "observerBackups=$observerHooks, jsBridge=$jsBridgeInjected, " +
+                "observerBackups=$observerHooks, wcReg=$wcRegistered, jsBridge=$jsBridgeInfo, " +
                 "suppressedExitBubble=$bubbleHooks(guarded=$bubbleGuarded)",
         )
     }

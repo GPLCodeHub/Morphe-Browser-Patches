@@ -59,6 +59,10 @@ public final class MorpheSettings {
 
     private static final java.util.WeakHashMap<Activity, android.view.ViewTreeObserver.OnGlobalLayoutListener>
             sLayoutListeners = new java.util.WeakHashMap<>();
+    private static final java.util.WeakHashMap<Activity, android.view.ViewTreeObserver.OnScrollChangedListener>
+            sScrollListeners = new java.util.WeakHashMap<>();
+    private static final java.util.WeakHashMap<Activity, java.lang.ref.WeakReference<View>>
+            sFirstItemRefs = new java.util.WeakHashMap<>();
 
     private static final int ICON_MORPHE = 0;
     private static final int ICON_VIDEO = 1;
@@ -110,6 +114,12 @@ public final class MorpheSettings {
                 decor.getViewTreeObserver().addOnGlobalLayoutListener(listener);
                 sLayoutListeners.put(activity, listener);
             }
+            if (!sScrollListeners.containsKey(activity)) {
+                android.view.ViewTreeObserver.OnScrollChangedListener scrollListener =
+                        () -> syncOverlayScroll(activity);
+                decor.getViewTreeObserver().addOnScrollChangedListener(scrollListener);
+                sScrollListeners.put(activity, scrollListener);
+            }
         } catch (Throwable t) {
             Log.w(TAG, "attachToActivity failed", t);
         }
@@ -120,10 +130,16 @@ public final class MorpheSettings {
         if (activity == null) return;
         try {
             android.view.ViewTreeObserver.OnGlobalLayoutListener listener = sLayoutListeners.remove(activity);
-            if (listener != null && activity.getWindow() != null) {
+            android.view.ViewTreeObserver.OnScrollChangedListener scrollListener = sScrollListeners.remove(activity);
+            if (activity.getWindow() != null) {
                 View decor = activity.getWindow().getDecorView();
                 if (decor != null && decor.getViewTreeObserver().isAlive()) {
-                    decor.getViewTreeObserver().removeOnGlobalLayoutListener(listener);
+                    if (listener != null) {
+                        decor.getViewTreeObserver().removeOnGlobalLayoutListener(listener);
+                    }
+                    if (scrollListener != null) {
+                        decor.getViewTreeObserver().removeOnScrollChangedListener(scrollListener);
+                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -143,6 +159,7 @@ public final class MorpheSettings {
                 if (existing != null) {
                     removeInjectedCard(existing);
                 }
+                sFirstItemRefs.remove(activity);
                 return;
             }
 
@@ -155,6 +172,7 @@ public final class MorpheSettings {
             if (existing != null && existing.getParent() == listParent) {
                 updateEntrySummary(existing, activity);
                 ensureTopPaddingForOverlay(listParent, listView, existing);
+                syncOverlayScroll(activity);
                 return;
             }
             if (existing != null) {
@@ -173,26 +191,107 @@ public final class MorpheSettings {
                 int listIdx = listParent.indexOfChild(listView);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.leftMargin = dp(density, 16);
-                lp.rightMargin = dp(density, 16);
-                lp.topMargin = dp(density, 6);
-                lp.bottomMargin = dp(density, 4);
                 listParent.addView(cardContainer, Math.max(0, listIdx), lp);
             } else {
-                // FrameLayout / CoordinatorLayout / RelativeLayout overlay with matching list paddingTop.
+                // Overlay with opaque background + matching paddingTop + live scroll sync.
+                listParent.setClipChildren(true);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.gravity = Gravity.TOP;
-                lp.leftMargin = dp(density, 16);
-                lp.rightMargin = dp(density, 16);
-                lp.topMargin = dp(density, 6);
                 listParent.addView(cardContainer, lp);
                 cardContainer.bringToFront();
-                cardContainer.post(() -> ensureTopPaddingForOverlay(listParent, listView, cardContainer));
+                cardContainer.post(() -> {
+                    ensureTopPaddingForOverlay(listParent, listView, cardContainer);
+                    syncOverlayScroll(activity);
+                });
             }
+
+            // Also attach direct framework scroll listener for 120Hz frame-accurate sync.
+            listView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> syncOverlayScroll(activity));
         } catch (Throwable t) {
             Log.w(TAG, "updateCardInActivity failed", t);
         }
+    }
+
+    private static void syncOverlayScroll(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        try {
+            View content = activity.findViewById(android.R.id.content);
+            if (!(content instanceof ViewGroup)) return;
+            View card = content.findViewWithTag(CONTAINER_TAG);
+            if (card == null || !(card.getParent() instanceof ViewGroup)) return;
+            ViewGroup listParent = (ViewGroup) card.getParent();
+            if (listParent instanceof LinearLayout
+                    && ((LinearLayout) listParent).getOrientation() == LinearLayout.VERTICAL) {
+                return;
+            }
+            View listView = findSettingsListView(activity, listParent);
+            if (listView == null) return;
+
+            int cardHeight = card.getHeight();
+            if (cardHeight <= 0) return;
+
+            Object savedTop = listView.getTag(PADDING_TAG_ID);
+            int origTop = savedTop instanceof Integer ? (Integer) savedTop : 0;
+            int expectedItem0Top = origTop + cardHeight;
+
+            View firstChild = (listView instanceof ViewGroup && ((ViewGroup) listView).getChildCount() > 0)
+                    ? ((ViewGroup) listView).getChildAt(0)
+                    : null;
+
+            float translationY;
+            if (!listView.canScrollVertically(-1)) {
+                if (firstChild != null) {
+                    sFirstItemRefs.put(activity, new java.lang.ref.WeakReference<>(firstChild));
+                }
+                translationY = 0f;
+            } else if (firstChild != null && isFirstSettingsItem(activity, firstChild)) {
+                sFirstItemRefs.put(activity, new java.lang.ref.WeakReference<>(firstChild));
+                translationY = Math.min(0f, firstChild.getTop() - expectedItem0Top);
+            } else {
+                int scrollOffset = readVerticalScrollOffset(listView);
+                if (scrollOffset >= 0 && scrollOffset < cardHeight) {
+                    translationY = -scrollOffset;
+                } else {
+                    translationY = -cardHeight;
+                }
+            }
+
+            if (card.getTranslationY() != translationY) {
+                card.setTranslationY(translationY);
+            }
+            int vis = (translationY + cardHeight > 1f) ? View.VISIBLE : View.INVISIBLE;
+            if (card.getVisibility() != vis) {
+                card.setVisibility(vis);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isFirstSettingsItem(Activity activity, View child) {
+        java.lang.ref.WeakReference<View> ref = sFirstItemRefs.get(activity);
+        if (ref != null && ref.get() == child) return true;
+        return containsAnyText(child, new String[]{
+                "Features",
+                "Brave Shields & privacy",
+        });
+    }
+
+    private static int readVerticalScrollOffset(View view) {
+        try {
+            java.lang.reflect.Method m = view.getClass().getMethod("computeVerticalScrollOffset");
+            Object val = m.invoke(view);
+            if (val instanceof Integer) return (Integer) val;
+        } catch (Throwable ignored) {
+        }
+        try {
+            java.lang.reflect.Method m = View.class.getDeclaredMethod("computeVerticalScrollOffset");
+            m.setAccessible(true);
+            Object val = m.invoke(view);
+            if (val instanceof Integer) return (Integer) val;
+        } catch (Throwable ignored) {
+        }
+        return view.getScrollY();
     }
 
     private static void ensureTopPaddingForOverlay(ViewGroup listParent, View listView, View card) {
@@ -215,8 +314,7 @@ public final class MorpheSettings {
         if (!(saved instanceof Integer)) {
             listView.setTag(PADDING_TAG_ID, origTop);
         }
-        float density = listView.getResources().getDisplayMetrics().density;
-        int desiredTop = origTop + measured + dp(density, 10);
+        int desiredTop = origTop + measured;
         if (listView.getPaddingTop() != desiredTop) {
             listView.setPadding(
                     listView.getPaddingLeft(),
@@ -351,6 +449,8 @@ public final class MorpheSettings {
 
         LinearLayout wrapper = new LinearLayout(activity);
         wrapper.setOrientation(LinearLayout.VERTICAL);
+        wrapper.setBackgroundColor(p.background);
+        wrapper.setPadding(dp(density, 16), dp(density, 8), dp(density, 16), dp(density, 8));
 
         TextView header = new TextView(activity);
         header.setText("Morphe Patches");
